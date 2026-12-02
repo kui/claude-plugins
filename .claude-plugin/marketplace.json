@@ -1,0 +1,12 @@
+{
+  "name": "kui-plugins",
+  "description": "kui の自作 Claude Code プラグイン",
+  "owner": { "name": "kui" },
+  "plugins": [
+    {
+      "name": "session-questions",
+      "source": "./plugins/session-questions",
+      "description": "セッションで生まれた未回答の質問とやることを、チャット横のペインに表示する mod"
+    }
+  ]
+}

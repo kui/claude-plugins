@@ -1,0 +1,8 @@
+{
+  "name": "session-questions",
+  "version": "0.1.0",
+  "description": "このセッションで生まれた未回答の質問とやることを、チャット横のペインに表示する",
+  "author": { "name": "kui" },
+  "license": "MIT",
+  "types": "./types/index.d.ts"
+}
