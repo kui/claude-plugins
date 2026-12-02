@@ -4,5 +4,6 @@
   "description": "このセッションで生まれた未回答の質問とやることを、チャット横のペインに表示する",
   "author": { "name": "kui" },
   "license": "MIT",
+  "engines": { "claude-code": ">=2.1.330" },
   "types": "./types/index.d.ts"
 }

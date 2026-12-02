@@ -1,0 +1,22 @@
+{
+  "name": "claude-plugins",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.4.5",
+  "scripts": {
+    "format": "bun fmt",
+    "format:check": "bun fmt --check",
+    "lint": "oxlint --deny-warnings",
+    "validate": "claude plugin validate --strict . && claude plugin validate --strict plugins/session-questions",
+    "typecheck": "bun scripts/fetch-claude-types.ts && bun check --no-script -p plugins/session-questions",
+    "test": "claude plugin test plugins/session-questions",
+    "ci": "bun run format:check && bun run lint && bun run validate && bun run typecheck && bun run test"
+  },
+  "devDependencies": {
+    "@anthropic-ai/claude-code": "2.1.330",
+    "oxlint": "1.94.0"
+  },
+  "trustedDependencies": [
+    "@anthropic-ai/claude-code"
+  ]
+}
