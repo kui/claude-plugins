@@ -31,11 +31,34 @@ claude plugin install session-questions --marketplace kui/claude-plugins
 
 Claude にこのツールを使わせるには、CLAUDE.md などに「ユーザーに判断を求めたら `mcp__session-questions__items` に登録し、答えをもらったら消す」といった指示を書きます。
 
+Claude Code 2.1.330 で動作を確かめています（`plugin.json` の `engines["claude-code"]` は `>=2.1.330`）。
+
 ## 開発
 
+bun のバージョンは `mise.toml` で固定しています。
+
 ```
-claude plugin validate plugins/session-questions
-claude plugin test plugins/session-questions
+mise install
+bun install
+```
+
+| コマンド               | 内容                                                                                                                    |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `bun run ci`           | 下の 5 つをまとめて実行する（CI と同じ）                                                                                |
+| `bun run format:check` | `bun fmt --check` でフォーマットを確かめる（直すときは `bun run format`）                                               |
+| `bun run lint`         | oxlint                                                                                                                  |
+| `bun run validate`     | `claude plugin validate --strict`。マニフェストとフックのモジュールをチェックする                                       |
+| `bun run typecheck`    | `claude-code` の型定義をダウンロードし、各プラグインの `tsconfig.json`（厳格なオプション付き）で `bun check` を実行する |
+| `bun run test`         | `claude plugin test`                                                                                                    |
+
+`claude` は devDependencies に入れたバージョンを使います。プラグインが想定する Claude Code のバージョンは、各 `plugin.json` の `engines["claude-code"]` に書きます。
+
+`bun run typecheck` は、devDependencies の `@anthropic-ai/claude-code` と同じバージョンのタグから、Anthropic が公開している [型定義](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts) を各プラグインの `.claude-plugin/types/claude-code/` にダウンロードします（git には入りません）。
+
+プラグインを読み込んで試すときは、インストールしたものではなく、フォルダを直接読み込みます。
+
+```
+./node_modules/.bin/claude --plugin-dir plugins/session-questions
 ```
 
 ## ライセンス
