@@ -5,6 +5,7 @@ export type Item = {
   kind: ItemKind;
   title: string;
   body?: string;
+  choices?: string[];
   createdAt: string;
 };
 

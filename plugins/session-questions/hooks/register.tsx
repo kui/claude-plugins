@@ -44,6 +44,27 @@ async function save(
   return list;
 }
 
+function remove($: EngineInterface, id: string): Promise<Item[]> {
+  return save($, (list) => list.filter((one) => one.id !== id));
+}
+
+// The item goes only once the prompt actually entered.
+async function answer(
+  $: EngineInterface,
+  one: Item,
+  choice: string,
+): Promise<void> {
+  const sent = await $.prompt.submit({
+    text: `「${one.title}」への回答：${choice}`,
+    asUser: true,
+  });
+  if (sent.drop !== undefined) {
+    $.ui.toast(`回答を投稿できませんでした：${sent.drop}`);
+    return;
+  }
+  await remove($, one.id);
+}
+
 export const register: Register = (on) => {
   on("session.start", async ($, e, next) => {
     await $.tool.register({
@@ -53,6 +74,8 @@ export const register: Register = (on) => {
         'このセッションで片づけるやること（kind: "todo"）の一覧を管理する。',
         "一覧はデスクトップアプリのチャット横のペイン「このセッションの質問」に表示される。",
         'action "add": title（必須）と body・kind を渡して 1 件足す。返る id を控える。',
+        "質問には choices（回答の選択肢、短い文の配列）も渡せる。ペインに選択肢ごとのボタンが出て、",
+        "ユーザーが押すとその回答がチャットに投稿され、項目は自動で消える（resolve は要らない）。",
         'action "resolve": id を渡して 1 件消す（ユーザーが答えた、やることが済んだとき）。',
         'action "list": 今の一覧を返す。',
       ].join("\n"),
@@ -65,6 +88,13 @@ export const register: Register = (on) => {
           body: {
             type: "string",
             description: "現状・案・推奨・選択肢など、判断に要る内容",
+          },
+          choices: {
+            type: "array",
+            items: { type: "string" },
+            maxItems: 6,
+            description:
+              "質問の回答の選択肢。ペインにボタンとして出て、押すとチャットに投稿される",
           },
           id: { type: "string", description: "resolve で消す項目の id" },
         },
@@ -96,16 +126,25 @@ export const register: Register = (on) => {
       kind?: ItemKind;
       title?: string;
       body?: string;
+      choices?: unknown;
       id?: string;
     };
 
     if (input.action === "add") {
       if (!input.title) return { deny: "add には title が要ります。" };
+      const choices = input.choices ?? [];
+      if (
+        !Array.isArray(choices) ||
+        !choices.every((c) => typeof c === "string" && c.trim() !== "")
+      ) {
+        return { deny: "choices は空でない文字列の配列にしてください。" };
+      }
       const item: Item = {
         id: Math.random().toString(36).slice(2, 8),
         kind: input.kind === "todo" ? "todo" : "question",
         title: input.title,
         ...(input.body ? { body: input.body } : {}),
+        ...(choices.length > 0 ? { choices: choices as string[] } : {}),
         createdAt: new Date().toISOString(),
       };
       const list = await save($, (list) => [...list, item]);
@@ -119,9 +158,7 @@ export const register: Register = (on) => {
           deny: `id ${input.id} の項目はありません。\n${describe(current)}`,
         };
       }
-      const list = await save($, (list) =>
-        list.filter((one) => one.id !== input.id),
-      );
+      const list = await remove($, input.id ?? "");
       return { result: `id ${input.id} を消しました。\n${describe(list)}` };
     }
 
@@ -167,9 +204,23 @@ export const register: Register = (on) => {
               {KIND_LABEL[one.kind]}：{one.title}
             </Text>
             {one.body && <Text>{one.body}</Text>}
+            {one.kind === "question" && one.choices && (
+              <Box gap={1} flexWrap="wrap">
+                {one.choices.map((choice, i) => (
+                  <Button
+                    key={`choice-${one.id}-${i}`}
+                    label={choice}
+                    onPress={() => answer($, one, choice)}
+                  >
+                    {choice}
+                  </Button>
+                ))}
+              </Box>
+            )}
             <Button
+              key={`done-${one.id}`}
               label={one.kind === "todo" ? "済んだ" : "回答済み"}
-              onPress={() => save($, (l) => l.filter((x) => x.id !== one.id))}
+              onPress={() => remove($, one.id)}
             >
               {one.kind === "todo" ? "済んだ" : "回答済み"}
             </Button>

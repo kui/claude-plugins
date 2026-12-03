@@ -1,4 +1,5 @@
 import { expect, test } from "claude-code/testing";
+import type { TestBody } from "claude-code/testing";
 
 const PANE = {
   plugin: "session-questions",
@@ -114,4 +115,86 @@ test("プロンプトの上の帯のボタンでペインを開く", async ($, o
   await ui.press({ key: "open" });
   expect(opened).toEqual(["session-questions"]);
   await ui.unmount();
+});
+
+async function startWithChoices(
+  $: Parameters<TestBody>[0],
+  on: Parameters<TestBody>[1],
+): Promise<string> {
+  on("command.register", () => ({ value: { command: "questions" } }));
+  on("tool.register", () => ({ value: { tool: "items" } }));
+  on("ui.open", () => ({ value: { isPlaced: true } }));
+  on("ui.close", () => ({ value: undefined }));
+  on("session.start", (_, e) => ({ cwd: e.cwd }));
+  on("session.id", () => ({ value: "s1" }));
+  on("store.get", () => ({ value: undefined }));
+  on("store.set", () => ({ value: undefined }));
+  on("store.delete", () => ({ value: undefined }));
+
+  await $.session.start({ cwd: "/", surface: "desktop", isInteractive: true });
+  const added = await $.tool.call({
+    tool: TOOL,
+    action: "add",
+    title: "retry の回数",
+    choices: ["3 回", "5 回"],
+  } as never);
+  const id = /id (\w+) で追加/.exec(
+    String((added as { result?: unknown }).result),
+  )?.[1];
+  expect(id).toBeTruthy();
+  return id ?? "";
+}
+
+test("選択肢のボタンを押すと回答がチャットに投稿され、項目が消える", async ($, on) => {
+  const sent: unknown[] = [];
+  on("prompt.submit", (_, e) => {
+    sent.push(e);
+    return { text: (e as { text: string }).text };
+  });
+  const id = await startWithChoices($, on);
+
+  let ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: `choice-${id}-1` });
+  await ui.unmount();
+
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({
+    text: "「retry の回数」への回答：5 回",
+    origin: { kind: "plugin", asUser: true },
+  });
+
+  ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  expect((await ui.find({ type: "Text" }))?.text).toBe(
+    "未回答の質問はありません。",
+  );
+  await ui.unmount();
+});
+
+test("投稿が断られたら項目を残す", async ($, on) => {
+  on("prompt.submit", () => ({ drop: "stopped" }));
+  on("ui.toast", () => ({ value: undefined }));
+  const id = await startWithChoices($, on);
+
+  let ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: `choice-${id}-0` });
+  await ui.unmount();
+
+  ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  expect((await ui.find({ type: "Text", text: /retry/ }))?.text).toBe(
+    "質問：retry の回数",
+  );
+  await ui.unmount();
+});
+
+test("choices が文字列の配列でなければ断る", async ($, on) => {
+  await startWithChoices($, on);
+  const res = await $.tool.call({
+    tool: TOOL,
+    action: "add",
+    title: "Q",
+    choices: ["", 1],
+  } as never);
+  expect((res as { deny?: string }).deny).toBe(
+    "choices は空でない文字列の配列にしてください。",
+  );
 });
