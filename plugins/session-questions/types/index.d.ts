@@ -11,6 +11,6 @@ export type Item = {
 
 declare module "claude-code" {
   interface PluginState {
-    "session-questions": { items: Shaped<Item[]> };
+    "session-questions": { items: Shaped<Item[]>; lastError: string | null };
   }
 }

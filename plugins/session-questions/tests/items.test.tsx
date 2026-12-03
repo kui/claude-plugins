@@ -170,25 +170,76 @@ test("選択肢のボタンを押すと回答がチャットに投稿され、�
   await ui.unmount();
 });
 
-test("投稿が断られたら項目を残す", async ($, on) => {
-  const toasts: string[] = [];
-  on("prompt.submit", () => ({ drop: "stopped" }));
-  on("ui.toast", (_, e) => {
-    toasts.push(String((e as { text?: unknown }).text));
-    return { value: undefined };
+const FAILURES = [
+  {
+    name: "断られた",
+    submit: () => ({ drop: "stopped" }),
+    reason: "stopped",
+  },
+  {
+    // With no hook answering prompt.submit, $.prompt.submit rejects.
+    name: "例外で終わった",
+    submit: undefined,
+    reason: "no implementation for prompt.submit",
+  },
+] as const;
+
+for (const failure of FAILURES) {
+  test(`投稿が${failure.name}ら、項目を戻してエラーをペインに残す`, async ($, on) => {
+    const toasts: string[] = [];
+    if (failure.submit) on("prompt.submit", failure.submit);
+    on("ui.toast", (_, e) => {
+      toasts.push(String((e as { text?: unknown }).text));
+      return { value: undefined };
+    });
+    const id = await startWithChoices($, on);
+    const message = `「retry の回数」への回答を投稿できませんでした：${failure.reason}`;
+
+    let ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+    await ui.press({ key: `choice-${id}-0` });
+    await ui.unmount();
+    expect(toasts).toEqual([message]);
+
+    ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+    expect((await ui.find({ type: "Text", text: /^質問：/ }))?.text).toBe(
+      "質問：retry の回数",
+    );
+    expect(
+      (await ui.find({ type: "Text", text: /投稿できません/ }))?.text,
+    ).toBe(message);
+    await ui.unmount();
   });
-  const id = await startWithChoices($, on);
+}
 
-  let ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-  await ui.press({ key: `choice-${id}-0` });
-  await ui.unmount();
-  expect(toasts).toEqual(["回答を投稿できませんでした：stopped"]);
-
-  ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-  expect((await ui.find({ type: "Text", text: /retry/ }))?.text).toBe(
-    "質問：retry の回数",
+test("残したエラーは、次の回答が投稿されるか「エラーを消す」で消える", async ($, on) => {
+  let fail = true;
+  on("prompt.submit", (_, e) =>
+    fail ? { drop: "stopped" } : { text: (e as { text: string }).text },
   );
-  await ui.unmount();
+  on("ui.toast", () => ({ value: undefined }));
+  const id = await startWithChoices($, on);
+  const errorText = async (): Promise<string | undefined> => {
+    const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+    const found = await ui.find({ type: "Text", text: /投稿できません/ });
+    await ui.unmount();
+    return found?.text;
+  };
+  const press = async (key: string): Promise<void> => {
+    const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+    await ui.press({ key });
+    await ui.unmount();
+  };
+
+  await press(`choice-${id}-0`);
+  expect(await errorText()).toBeTruthy();
+  await press("clear-error");
+  expect(await errorText()).toBeUndefined();
+
+  await press(`choice-${id}-0`);
+  expect(await errorText()).toBeTruthy();
+  fail = false;
+  await press(`choice-${id}-1`);
+  expect(await errorText()).toBeUndefined();
 });
 
 test("choices が文字列の配列でなければ断る", async ($, on) => {

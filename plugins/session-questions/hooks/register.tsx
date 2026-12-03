@@ -11,6 +11,13 @@ const items = atom({ plugin: "session-questions", key: "items" } as const, [], {
   shape: "items-1",
 });
 
+// Only the latest failure to post an answer, kept in the pane until the next
+// answer goes through or the user clears it.
+const lastError = atom(
+  { plugin: "session-questions", key: "lastError" } as const,
+  null,
+);
+
 // $.state lasts only while the session runs; $.store survives an app restart,
 // so each session's list is mirrored there under its own id.
 async function storeKey($: EngineInterface): Promise<string> {
@@ -51,8 +58,8 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
 const MAX_CHOICES = 6;
 
 // The item leaves the list before the prompt is submitted, so a second press
-// while the first is in flight finds nothing to answer; a dropped prompt puts
-// it back where it was.
+// while the first is in flight finds nothing to answer; a prompt that is
+// dropped or fails puts it back where it was.
 async function answer(
   $: EngineInterface,
   one: Item,
@@ -65,14 +72,25 @@ async function answer(
   });
   if (at < 0) return;
 
-  const sent = await $.prompt.submit({
-    text: `「${one.title}」への回答：${choice}`,
-    asUser: true,
-  });
-  if (sent.drop !== undefined) {
-    await save($, (list) => list.toSpliced(Math.min(at, list.length), 0, one));
-    $.ui.toast(`回答を投稿できませんでした：${sent.drop}`);
+  let failure: string | undefined;
+  try {
+    const sent = await $.prompt.submit({
+      text: `「${one.title}」への回答：${choice}`,
+      asUser: true,
+    });
+    failure = sent.drop;
+  } catch (error) {
+    failure = error instanceof Error ? error.message : String(error);
   }
+
+  if (failure === undefined) {
+    await update($, lastError, () => null);
+    return;
+  }
+  const message = `「${one.title}」への回答を投稿できませんでした：${failure}`;
+  await save($, (list) => list.toSpliced(Math.min(at, list.length), 0, one));
+  await update($, lastError, () => message);
+  $.ui.toast(message);
 }
 
 export const register: Register = (on) => {
@@ -212,9 +230,22 @@ export const register: Register = (on) => {
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
     const { Box, Text, Button } = $.ui.resolve(e);
     const list: Item[] = await read($, items);
+    const error: string | null = await read($, lastError);
 
     return (
       <Box flexDirection="column" gap={1}>
+        {error !== null && (
+          <Box flexDirection="column">
+            <Text color="red">{error}</Text>
+            <Button
+              key="clear-error"
+              label="エラーを消す"
+              onPress={() => update($, lastError, () => null)}
+            >
+              エラーを消す
+            </Button>
+          </Box>
+        )}
         {list.length === 0 && <Text dimColor>未回答の質問はありません。</Text>}
         {list.map((one) => (
           <Box key={one.id} flexDirection="column">
