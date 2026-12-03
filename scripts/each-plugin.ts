@@ -1,6 +1,5 @@
-// Runs the given command once per directory under plugins/, with that
-// directory appended as the last argument, so a new plugin is checked
-// without editing package.json.
+// 渡されたコマンドを、plugins/ の下のフォルダごとに、そのフォルダを最後の引数に足して実行する。
+// プラグインを足しても package.json を直さずにチェックされるようにするため。
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 

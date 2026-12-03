@@ -1,7 +1,6 @@
-// Downloads the `claude-code` module's type declarations for the Claude Code
-// version pinned in package.json into each plugin's .claude-plugin/types/,
-// where its tsconfig.json reads them. Anthropic publishes them per release
-// tag; they are not ours to commit.
+// package.json で固定した Claude Code のバージョンの `claude-code` モジュールの型定義を、
+// 各プラグインの tsconfig.json が読む .claude-plugin/types/ にダウンロードする。
+// 型定義は Anthropic がリリースのタグごとに公開しているもので、再配布できないのでコミットしない。
 import { mkdir, readdir } from "node:fs/promises";
 import { join } from "node:path";
 

@@ -177,7 +177,7 @@ const FAILURES = [
     reason: "stopped",
   },
   {
-    // With no hook answering prompt.submit, $.prompt.submit rejects.
+    // prompt.submit に答えるフックがないと、$.prompt.submit は例外で終わる。
     name: "例外で終わった",
     submit: undefined,
     reason: "no implementation for prompt.submit",
