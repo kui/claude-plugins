@@ -5,11 +5,12 @@ export type Item = {
   kind: ItemKind;
   title: string;
   body?: string;
+  choices?: string[];
   createdAt: string;
 };
 
 declare module "claude-code" {
   interface PluginState {
-    "session-questions": { items: Shaped<Item[]> };
+    "session-questions": { items: Shaped<Item[]>; lastError: string | null };
   }
 }
