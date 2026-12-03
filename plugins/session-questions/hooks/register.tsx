@@ -11,15 +11,15 @@ const items = atom({ plugin: "session-questions", key: "items" } as const, [], {
   shape: "items-1",
 });
 
-// Only the latest failure to post an answer, kept in the pane until the next
-// answer goes through or the user clears it.
+// 回答の投稿に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が投稿されるか
+// ユーザーが消すまでペインに残す。
 const lastError = atom(
   { plugin: "session-questions", key: "lastError" } as const,
   null,
 );
 
-// $.state lasts only while the session runs; $.store survives an app restart,
-// so each session's list is mirrored there under its own id.
+// $.state はセッションの実行中しか残らず、$.store はアプリを再起動しても残るので、
+// 各セッションの一覧をセッションの id をキーにして $.store にも書いておく。
 async function storeKey($: EngineInterface): Promise<string> {
   return `items:${await $.session.id()}`;
 }
@@ -57,9 +57,8 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
 
 const MAX_CHOICES = 6;
 
-// The item leaves the list before the prompt is submitted, so a second press
-// while the first is in flight finds nothing to answer; a prompt that is
-// dropped or fails puts it back where it was.
+// 投稿する前に項目を一覧から消すので、投稿が終わる前にもう一度押しても答える項目がない。
+// 投稿が断られたときや失敗したときは、項目を元の位置に戻す。
 async function answer(
   $: EngineInterface,
   one: Item,
