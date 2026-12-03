@@ -48,21 +48,31 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
   return save($, (list) => list.filter((one) => one.id !== id));
 }
 
-// The item goes only once the prompt actually entered.
+const MAX_CHOICES = 6;
+
+// The item leaves the list before the prompt is submitted, so a second press
+// while the first is in flight finds nothing to answer; a dropped prompt puts
+// it back where it was.
 async function answer(
   $: EngineInterface,
   one: Item,
   choice: string,
 ): Promise<void> {
+  let at = -1;
+  await save($, (list) => {
+    at = list.findIndex((x) => x.id === one.id);
+    return at < 0 ? list : list.toSpliced(at, 1);
+  });
+  if (at < 0) return;
+
   const sent = await $.prompt.submit({
     text: `「${one.title}」への回答：${choice}`,
     asUser: true,
   });
   if (sent.drop !== undefined) {
+    await save($, (list) => list.toSpliced(Math.min(at, list.length), 0, one));
     $.ui.toast(`回答を投稿できませんでした：${sent.drop}`);
-    return;
   }
-  await remove($, one.id);
 }
 
 export const register: Register = (on) => {
@@ -92,7 +102,7 @@ export const register: Register = (on) => {
           choices: {
             type: "array",
             items: { type: "string" },
-            maxItems: 6,
+            maxItems: MAX_CHOICES,
             description:
               "質問の回答の選択肢。ペインにボタンとして出て、押すとチャットに投稿される",
           },
@@ -138,6 +148,14 @@ export const register: Register = (on) => {
         !choices.every((c) => typeof c === "string" && c.trim() !== "")
       ) {
         return { deny: "choices は空でない文字列の配列にしてください。" };
+      }
+      if (choices.length > MAX_CHOICES) {
+        return { deny: `choices は ${MAX_CHOICES} 件までです。` };
+      }
+      if (choices.length > 0 && input.kind === "todo") {
+        return {
+          deny: 'choices は kind "question" の項目にだけ付けられます。',
+        };
       }
       const item: Item = {
         id: Math.random().toString(36).slice(2, 8),

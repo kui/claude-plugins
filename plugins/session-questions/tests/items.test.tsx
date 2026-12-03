@@ -171,13 +171,18 @@ test("選択肢のボタンを押すと回答がチャットに投稿され、�
 });
 
 test("投稿が断られたら項目を残す", async ($, on) => {
+  const toasts: string[] = [];
   on("prompt.submit", () => ({ drop: "stopped" }));
-  on("ui.toast", () => ({ value: undefined }));
+  on("ui.toast", (_, e) => {
+    toasts.push(String((e as { text?: unknown }).text));
+    return { value: undefined };
+  });
   const id = await startWithChoices($, on);
 
   let ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   await ui.press({ key: `choice-${id}-0` });
   await ui.unmount();
+  expect(toasts).toEqual(["回答を投稿できませんでした：stopped"]);
 
   ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect((await ui.find({ type: "Text", text: /retry/ }))?.text).toBe(
@@ -196,5 +201,46 @@ test("choices が文字列の配列でなければ断る", async ($, on) => {
   } as never);
   expect((res as { deny?: string }).deny).toBe(
     "choices は空でない文字列の配列にしてください。",
+  );
+});
+
+test("投稿が終わる前にもう一度押しても、回答は 1 回だけ投稿される", async ($, on) => {
+  const sent: string[] = [];
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("prompt.submit", async (_, e) => {
+    const { text } = e as { text: string };
+    sent.push(text);
+    await gate;
+    return { text };
+  });
+  const id = await startWithChoices($, on);
+
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const first = ui.press({ key: `choice-${id}-0` });
+  const second = ui.press({ key: `choice-${id}-1` });
+  release();
+  await Promise.allSettled([first, second]);
+  await ui.unmount();
+
+  expect(sent).toEqual(["「retry の回数」への回答：3 回"]);
+});
+
+test("choices は question に 6 件までしか付けられない", async ($, on) => {
+  await startWithChoices($, on);
+  const deny = async (input: object) =>
+    (
+      (await $.tool.call({ tool: TOOL, action: "add", ...input } as never)) as {
+        deny?: string;
+      }
+    ).deny;
+
+  expect(
+    await deny({ title: "Q", choices: ["1", "2", "3", "4", "5", "6", "7"] }),
+  ).toBe("choices は 6 件までです。");
+  expect(await deny({ title: "T", kind: "todo", choices: ["a"] })).toBe(
+    'choices は kind "question" の項目にだけ付けられます。',
   );
 });
