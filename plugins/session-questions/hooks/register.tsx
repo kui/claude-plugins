@@ -253,9 +253,9 @@ export const register: Register = (on) => {
               {KIND_LABEL[one.kind]}：{one.title}
             </Text>
             {one.body && <Text>{one.body}</Text>}
-            {one.kind === "question" && one.choices && (
-              <Box gap={1} flexWrap="wrap">
-                {one.choices.map((choice, i) => (
+            <Box gap={1} flexWrap="wrap">
+              {one.kind === "question" &&
+                one.choices?.map((choice, i) => (
                   <Button
                     key={`choice-${one.id}-${i}`}
                     label={choice}
@@ -264,15 +264,14 @@ export const register: Register = (on) => {
                     {choice}
                   </Button>
                 ))}
-              </Box>
-            )}
-            <Button
-              key={`done-${one.id}`}
-              label={one.kind === "todo" ? "済んだ" : "回答済み"}
-              onPress={() => remove($, one.id)}
-            >
-              {one.kind === "todo" ? "済んだ" : "回答済み"}
-            </Button>
+              <Button
+                key={`done-${one.id}`}
+                label={one.kind === "todo" ? "済んだ" : "回答済み"}
+                onPress={() => remove($, one.id)}
+              >
+                {one.kind === "todo" ? "済んだ" : "回答済み"}
+              </Button>
+            </Box>
           </Box>
         ))}
       </Box>
