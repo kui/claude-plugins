@@ -1,6 +1,6 @@
 {
   "name": "session-questions",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "このセッションで生まれた未回答の質問とやることを、チャット横のペインに表示する",
   "author": { "name": "kui" },
   "license": "MIT",
