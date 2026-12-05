@@ -249,7 +249,13 @@ export const register: Register = (on) => {
         )}
         {list.length === 0 && <Text dimColor>未回答の質問はありません。</Text>}
         {list.map((one) => (
-          <Box key={one.id} flexDirection="column">
+          <Box
+            key={one.id}
+            flexDirection="column"
+            borderStyle="round"
+            borderColor="subtle"
+            paddingX={1}
+          >
             <Text bold>
               {KIND_LABEL[one.kind]}：{one.title}
             </Text>
