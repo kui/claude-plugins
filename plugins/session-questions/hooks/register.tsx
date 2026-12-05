@@ -24,6 +24,9 @@ async function storeKey($: EngineInterface): Promise<string> {
   return `items:${await $.session.id()}`;
 }
 
+// 半透明の灰色なら、ライトとダークのどちらのテーマでも見出しの文字が読める。
+const HEADING_BACKGROUND = "rgba(128, 128, 128, 0.2)";
+
 const KIND_LABEL: Record<ItemKind, string> = {
   question: "質問",
   todo: "やること",
@@ -249,16 +252,12 @@ export const register: Register = (on) => {
         )}
         {list.length === 0 && <Text dimColor>未回答の質問はありません。</Text>}
         {list.map((one) => (
-          <Box
-            key={one.id}
-            flexDirection="column"
-            borderStyle="round"
-            borderColor="subtle"
-            paddingX={1}
-          >
-            <Text bold>
-              {KIND_LABEL[one.kind]}：{one.title}
-            </Text>
+          <Box key={one.id} flexDirection="column">
+            <Box backgroundColor={HEADING_BACKGROUND} paddingX={1}>
+              <Text bold>
+                {KIND_LABEL[one.kind]}：{one.title}
+              </Text>
+            </Box>
             {one.body && <Markdown key={`body-${one.id}`} text={one.body} />}
             <Box gap={1} flexWrap="wrap">
               {one.kind === "question" &&
