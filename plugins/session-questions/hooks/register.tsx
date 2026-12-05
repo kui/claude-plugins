@@ -24,6 +24,9 @@ async function storeKey($: EngineInterface): Promise<string> {
   return `items:${await $.session.id()}`;
 }
 
+// 半透明の灰色なら、ライトとダークのどちらのテーマでも見出しの文字が読める。
+const HEADING_BACKGROUND = "rgba(128, 128, 128, 0.2)";
+
 const KIND_LABEL: Record<ItemKind, string> = {
   question: "質問",
   todo: "やること",
@@ -101,6 +104,7 @@ export const register: Register = (on) => {
         'このセッションで片づけるやること（kind: "todo"）の一覧を管理する。',
         "一覧はデスクトップアプリのチャット横のペイン「このセッションの質問」に表示される。",
         'action "add": title（必須）と body・kind を渡して 1 件足す。返る id を控える。',
+        "body は Markdown で書ける（リスト・強調・コード・リンクなど）。title と choices はプレーンテキストで表示される。",
         "質問には choices（回答の選択肢、短い文の配列）も渡せる。ペインに選択肢ごとのボタンが出て、",
         "ユーザーが押すとその回答がチャットに投稿され、項目は自動で消える（resolve は要らない）。",
         'action "resolve": id を渡して 1 件消す（ユーザーが答えた、やることが済んだとき）。',
@@ -114,7 +118,8 @@ export const register: Register = (on) => {
           title: { type: "string", description: "一覧に出す 1 行の要約" },
           body: {
             type: "string",
-            description: "現状・案・推奨・選択肢など、判断に要る内容",
+            description:
+              "現状・案・推奨・選択肢など、判断に要る内容。Markdown で書ける",
           },
           choices: {
             type: "array",
@@ -227,7 +232,7 @@ export const register: Register = (on) => {
   });
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button } = $.ui.resolve(e);
+    const { Box, Text, Button, Markdown } = $.ui.resolve(e);
     const list: Item[] = await read($, items);
     const error: string | null = await read($, lastError);
 
@@ -248,10 +253,12 @@ export const register: Register = (on) => {
         {list.length === 0 && <Text dimColor>未回答の質問はありません。</Text>}
         {list.map((one) => (
           <Box key={one.id} flexDirection="column">
-            <Text bold>
-              {KIND_LABEL[one.kind]}：{one.title}
-            </Text>
-            {one.body && <Text>{one.body}</Text>}
+            <Box backgroundColor={HEADING_BACKGROUND} paddingX={1}>
+              <Text bold>
+                {KIND_LABEL[one.kind]}：{one.title}
+              </Text>
+            </Box>
+            {one.body && <Markdown key={`body-${one.id}`} text={one.body} />}
             <Box gap={1} flexWrap="wrap">
               {one.kind === "question" &&
                 one.choices?.map((choice, i) => (
