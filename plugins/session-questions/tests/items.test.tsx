@@ -34,7 +34,7 @@ test("質問を足すとペインに出て、resolve で消える", async ($, on
     tool: TOOL,
     action: "add",
     title: "retry の回数を決める",
-    body: "案：3 回",
+    body: "案：**3 回**",
   } as never);
   const text = String((added as { result?: unknown }).result);
   const id = /id (\w+) で追加/.exec(text)?.[1];
@@ -44,6 +44,7 @@ test("質問を足すとペインに出て、resolve で消える", async ($, on
   expect((await ui.find({ type: "Text", text: /retry/ }))?.text).toBe(
     "質問：retry の回数を決める",
   );
+  expect((await ui.find({ type: "Markdown" }))?.text).toBe("案：**3 回**");
   await ui.unmount();
 
   await $.tool.call({ tool: TOOL, action: "resolve", id } as never);
