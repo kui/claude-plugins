@@ -1,0 +1,8 @@
+{
+  "name": "speculation-guard",
+  "version": "0.1.0",
+  "description": "応答に推測・未確認の言い回しがあるとターンの終わりを一度止め、確かめられることを確かめてから直させる",
+  "author": { "name": "kui" },
+  "license": "MIT",
+  "engines": { "claude-code": ">=2.1.330" }
+}
