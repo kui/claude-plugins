@@ -7,6 +7,11 @@
       "name": "session-questions",
       "source": "./plugins/session-questions",
       "description": "セッションで生まれた未回答の質問とやることを、チャット横のペインに表示する mod"
+    },
+    {
+      "name": "speculation-guard",
+      "source": "./plugins/speculation-guard",
+      "description": "応答に推測・未確認の言い回しがあるとターンの終わりを一度止め、確かめてから直させる mod"
     }
   ]
 }
