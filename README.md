@@ -86,7 +86,7 @@ bun install
 
 `claude` は devDependencies に入れたバージョンを使います。プラグインが想定する Claude Code のバージョンは、各 `plugin.json` の `engines["claude-code"]` に書きます。
 
-`bun run typecheck` は、devDependencies の `@anthropic-ai/claude-code` と同じバージョンのタグから、Anthropic が公開している [型定義](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts) を各プラグインの `.claude-plugin/types/claude-code/` にダウンロードします（git には入りません）。
+`bun run typecheck` は、devDependencies の `@anthropic-ai/claude-code` と同じバージョンのタグから、Anthropic が公開している [型定義](https://github.com/anthropics/claude-code/blob/main/mods/types/claude-code.d.ts) を、`tsconfig.json` のあるプラグインの `.claude-plugin/types/claude-code/` にダウンロードします（git には入りません）。
 
 プラグインを読み込んで試すときは、インストールしたものではなく、フォルダを直接読み込みます。
 
