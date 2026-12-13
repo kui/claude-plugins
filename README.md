@@ -18,6 +18,31 @@ claude plugin install session-questions --marketplace kui/claude-plugins
 
 デスクトップアプリでは `/plugin` が使えません。プロンプト入力欄の横の「+」から「Plugins」を開き、「Add marketplace」で `kui/claude-plugins` を追加してから「Add plugin」で追加します。
 
+### デスクトップアプリの SSH 接続で使う
+
+デスクトップアプリは、手元に入れたプラグインを接続先にコピーして使います。手元か接続先のどちらかが Windows だと、コピーから `hooks/` が外されるので、mod は動きません（[公式ドキュメント](https://code.claude.com/docs/en/desktop)、[anthropics/claude-code#83643](https://github.com/anthropics/claude-code/issues/83643)）。このコピーは、接続先にインストールした同じ名前のプラグインより優先されます。
+
+接続先で使うには、次のようにします。
+
+1. 接続先のシェルで、プラグインをインストールします。デスクトップアプリが接続先に入れる Claude Code は PATH にないので、`claude` が見つからなければ先に Claude Code を接続先にインストールします。
+
+   ```
+   claude plugin install session-questions --marketplace kui/claude-plugins
+   ```
+
+2. 接続先の `~/.claude/settings.json` の `enabledPlugins` に `"<プラグイン名>@inline": false` を足して、デスクトップアプリから届くコピーを止めます。
+
+   ```json
+   "enabledPlugins": {
+     "session-questions@kui-plugins": true,
+     "session-questions@inline": false
+   }
+   ```
+
+3. 新しいセッションを始めるか、`/reload-plugins` を実行します。
+
+Claude Code 2.1.345 の SSH セッションで、session-questions のペインが手元のアプリに表示されることを確かめています。
+
 ## プラグイン
 
 ### session-questions
