@@ -1,20 +1,5 @@
-// Builds a mutant x test matrix from a Stryker JSON report and finds tests
-// that detect nothing or only what other tests also detect.
-//
-// Usage (from the root of a worktree you own, with a clean tree):
-//   node test-matrix.mjs --report reports/mutation.json --out matrix.json
-//     [--timeout 120] [--candidates names.txt] -- <test command printing TAP>
-//
-// - Re-applies every mutant Stryker reported as Killed, one at a time, by its
-//   location and replacement, runs the test command, and records which
-//   individual tests failed (Stryker's tap-runner only reports test files).
-// - Restores each file from memory after its run, so the tree is unchanged.
-// - --candidates: a file with one full test name per line ("suite > test").
-//   Only these tests are judged; omit it to judge every test.
-//
-// The output is deterministic for a given report, tree and non-flaky tests:
-// runs whose test command times out or fails without a failing test are
-// recorded as "timeout"/"error" and left out of the judgement.
+// Stryker の tap-runner はテストファイル単位でしか結果を出さないので、Killed の書き換えを 1 件ずつ当て直して失敗したテストを記録する。
+// タイムアウトした実行と、失敗したテストがないのに失敗した実行は、timeout・error として判定から外す。
 import fs from "node:fs";
 import { spawnSync } from "node:child_process";
 
@@ -32,7 +17,7 @@ if (!opts.report || !opts.out || !command) {
 }
 const timeoutMs = Number(opts.timeout ?? 120) * 1000;
 
-/** Leaf test results from node:test TAP, named "suite > test". */
+// node:test の TAP から末端のテストの結果を、--candidates と同じ "suite > test" の名前で返す。
 function parseTap(text) {
   const rows = [];
   for (const line of text.split(/\r?\n/)) {
@@ -45,9 +30,8 @@ function parseTap(text) {
         skipped: Boolean(m[4]),
       });
   }
-  // WHY: node:test prints a suite's result line after its children, so a
-  // row's parent is the next row with a smaller depth, and a row is a leaf
-  // unless the row right before it is deeper (that row is its last child).
+  // node:test は suite の結果行を子の後に出す。親は後ろにある最初の浅い行で、
+  // 直前の行のほうが深ければその行は最後の子なので、葉ではない。
   return rows
     .map((r, i) => {
       const names = [r.name];
@@ -72,7 +56,7 @@ function runTests() {
   return { timeout: false, status: r.status, tests: parseTap(r.stdout ?? "") };
 }
 
-/** Offset of a Stryker location (1-based line and column). */
+// Stryker の位置は、行も列も 1 始まり。
 function offset(src, { line, column }) {
   let pos = 0;
   for (let l = 1; l < line; l++) pos = src.indexOf("\n", pos) + 1;
