@@ -1,10 +1,10 @@
 // package.json で固定した Claude Code のバージョンの `claude-code` モジュールの型定義を、
 // 各プラグインの tsconfig.json が読む .claude-plugin/types/ にダウンロードする。
 // 型定義は Anthropic がリリースのタグごとに公開しているもので、再配布できないのでコミットしない。
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
+import { pluginDirs, root } from "./plugins.ts";
 
-const root = join(import.meta.dir, "..");
 const pkg = await Bun.file(join(root, "package.json")).json();
 const version: unknown = pkg.devDependencies?.["@anthropic-ai/claude-code"];
 if (typeof version !== "string" || !/^\d+\.\d+\.\d+$/.test(version)) {
@@ -20,17 +20,9 @@ if (!response.ok) {
 }
 const declarations = await response.text();
 
-const plugins = join(root, "plugins");
-for (const entry of await readdir(plugins, { withFileTypes: true })) {
-  if (!entry.isDirectory()) continue;
-  const dir = join(
-    plugins,
-    entry.name,
-    ".claude-plugin",
-    "types",
-    "claude-code",
-  );
+for (const plugin of await pluginDirs("tsconfig.json")) {
+  const dir = join(root, plugin, ".claude-plugin", "types", "claude-code");
   await mkdir(dir, { recursive: true });
   await Bun.write(join(dir, "index.d.ts"), declarations);
-  console.log(`${entry.name}: claude-code ${version} types`);
+  console.log(`${plugin}: claude-code ${version} types`);
 }

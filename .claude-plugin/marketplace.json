@@ -12,6 +12,11 @@
       "name": "speculation-guard",
       "source": "./plugins/speculation-guard",
       "description": "応答に推測・未確認の言い回しがあるとターンの終わりを一度止め、確かめてから直させる mod"
+    },
+    {
+      "name": "pr-review",
+      "source": "./plugins/pr-review",
+      "description": "古い issue の片付けから、変更に合うレビュー、テストの質の確認、文脈を持たないエージェントの approve までを行うスキル"
     }
   ]
 }
