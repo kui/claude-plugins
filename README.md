@@ -44,6 +44,28 @@ Claude の応答に「かもしれません」「はずです」「未確認」�
 
 インストールは session-questions と同じ手順で、プラグイン名を `speculation-guard` にします。
 
+### pr-review
+
+GitHub の issue と PR を片付け、レビューし、マージしてよいかを確かめるスキルをまとめたプラグインです。上から順に、前のスキルが後のスキルを呼びます。
+
+| スキル                         | 役割                                                                                                                                                                             |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/pr-review:issue-cleanup`     | 古い open な issue を選び、触るファイルが重ならないグループに分けて子セッションに PR を作らせ、各 PR を `review-by-change` でレビューする                                        |
+| `/pr-review:review-by-change`  | 変更の性質に合うレビュースキルを選んで実行し、指摘に番号と扱い（直す／直さない／別の作業にする）を付けて直す。指摘を直したら `diff-test-quality`、最後に `fresh-approval` を呼ぶ |
+| `/pr-review:diff-test-quality` | 差分で変わったコードを Stryker で書き換え、壊してもテストが成功する分岐と、何も検出しないテストを一覧にする                                                                      |
+| `/pr-review:fresh-approval`    | レビューの経緯を渡さない複数のサブエージェントに、issue と差分だけから approve か却下かを判定させる                                                                              |
+
+スキルの中から、次のものを呼びます。入っていないものは、そのスキルの該当する手順が使えません。
+
+- [pstack](https://github.com/michael-denyer/pstack-claude) の `pstack:interrogate`・`pstack:blast-radius`・`pstack:thermo-nuclear-code-quality-review`・`pstack:architect`
+- `code-review`・`security-review`（Claude Code に付いているスキル）
+- `gh` と、Stacked PR を作るときは `gh stack` と `gh-stack` スキル
+- デスクトップアプリの `start_session`・`SendMessage`（issue-cleanup が子セッションを始めてやり取りする）
+- このリポジトリの session-questions の `mcp__session-questions__items`（判断に迷う指摘ややることを登録する）
+- diff-test-quality は Node.js と npm（Stryker を `npm install --no-save` で入れる）
+
+インストールは session-questions と同じ手順で、プラグイン名を `pr-review` にします。
+
 ## 開発
 
 bun のバージョンは `mise.toml` で固定しています。
@@ -53,14 +75,14 @@ mise install
 bun install
 ```
 
-| コマンド               | 内容                                                                                                                    |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `bun run ci`           | 下の 5 つをまとめて実行する（CI と同じ）                                                                                |
-| `bun run format:check` | `bun fmt --check` でフォーマットを確かめる（直すときは `bun run format`）                                               |
-| `bun run lint`         | oxlint                                                                                                                  |
-| `bun run validate`     | `claude plugin validate --strict`。マニフェストとフックのモジュールをチェックする                                       |
-| `bun run typecheck`    | `claude-code` の型定義をダウンロードし、各プラグインの `tsconfig.json`（厳格なオプション付き）で `bun check` を実行する |
-| `bun run test`         | `claude plugin test`                                                                                                    |
+| コマンド               | 内容                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `bun run ci`           | 下の 5 つをまとめて実行する（CI と同じ）                                                                                 |
+| `bun run format:check` | `bun fmt --check` でフォーマットを確かめる（直すときは `bun run format`）                                                |
+| `bun run lint`         | oxlint                                                                                                                   |
+| `bun run validate`     | `claude plugin validate --strict`。マニフェストとフックのモジュールをチェックする                                        |
+| `bun run typecheck`    | `claude-code` の型定義をダウンロードし、`tsconfig.json`（厳格なオプション付き）のあるプラグインで `bun check` を実行する |
+| `bun run test`         | `hooks/hooks.json` のあるプラグインで `claude plugin test` を実行する                                                    |
 
 `claude` は devDependencies に入れたバージョンを使います。プラグインが想定する Claude Code のバージョンは、各 `plugin.json` の `engines["claude-code"]` に書きます。
 
