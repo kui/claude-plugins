@@ -7,8 +7,8 @@
     "format:check": "bun fmt --check",
     "lint": "oxlint --deny-warnings",
     "validate": "claude plugin validate --strict . && bun scripts/each-plugin.ts claude plugin validate --strict",
-    "typecheck": "bun scripts/fetch-claude-types.ts && bun scripts/each-plugin.ts bun check --no-script -p",
-    "test": "bun scripts/each-plugin.ts claude plugin test",
+    "typecheck": "bun scripts/fetch-claude-types.ts && bun scripts/each-plugin.ts --if tsconfig.json bun check --no-script -p",
+    "test": "bun scripts/each-plugin.ts --if hooks/hooks.json claude plugin test",
     "ci": "bun run format:check && bun run lint && bun run validate && bun run typecheck && bun run test"
   },
   "devDependencies": {
