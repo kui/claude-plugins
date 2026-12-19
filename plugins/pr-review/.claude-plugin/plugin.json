@@ -1,7 +1,7 @@
 {
   "name": "pr-review",
-  "version": "0.1.0",
-  "description": "古い issue の片付け、変更に合うレビュー、差分のテストの質の確認、経緯を知らないエージェントによる approve を行うスキル",
+  "version": "0.2.0",
+  "description": "古い issue の片付け、変更に合うレビュー、差分のテストの質の確認、経緯を知らないエージェントによる approve、Stacked PR の作成を行うスキル",
   "author": { "name": "kui" },
   "license": "MIT",
   "engines": { "claude-code": ">=2.1.330" }
