@@ -22,3 +22,9 @@
 - `claude plugin marketplace add <このリポジトリのパス>` でマーケットプレイスをローカルのフォルダから登録していると、プラグインはそのフォルダから直接読み込まれる。ファイルを直したら、試すセッションのメッセージ入力欄で `/reload-plugins` を実行すると反映される。
 - 読み込まれるのは登録したフォルダ（メインのチェックアウト）のファイルだけ。worktree のブランチを試すときは、worktree でコミットし、メインのチェックアウトで `git switch --detach <ブランチ>` してから `/reload-plugins` を実行する。マージしたら main に戻す。
 - ローカルのフォルダから読み込む環境には `version` を上げなくても変更が届く。GitHub からインストールした人に `claude plugin update` で届けるには、`plugin.json` の `version` を上げる。
+
+## グローバルな指示（instructions/）
+
+- `instructions/global.md` は、Windows と WSL の `~/.claude/CLAUDE.md` から `@~/claude-plugins/instructions/global.md` で読み込まれる。読み込まれるのはメインのチェックアウトのファイルなので、worktree での変更は main にマージして pull するまで効かない。
+- `instructions/` のファイルの名前を `CLAUDE.md` にしない。このリポジトリで作業すると、Claude Code がフォルダーの `CLAUDE.md` も読み込み、同じ指示が二重に読み込まれる。
+- 公式ドキュメントは、CLAUDE.md を 1 ファイル 200 行以下にするよう勧めている。この行数には `@` で読み込んだファイルも含まれる。決まった場面でしか使わない指示は、プラグインのスキルにする。

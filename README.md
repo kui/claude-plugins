@@ -1,6 +1,16 @@
 # claude-plugins
 
-自作の Claude Code プラグインをまとめたマーケットプレイスです。
+Claude Code で使うファイルをまとめたリポジトリです。自作のプラグインのマーケットプレイスと、`~/.claude/CLAUDE.md` から読み込むグローバルな指示があります。
+
+## グローバルな指示
+
+`instructions/global.md` は、どのプロジェクトでも読み込む指示です。このリポジトリを `~/claude-plugins` に clone し、`~/.claude/CLAUDE.md` に次の 1 行を書きます。
+
+```
+@~/claude-plugins/instructions/global.md
+```
+
+その環境でだけ使う指示は、この行の下に書き足します。
 
 ## インストール
 
@@ -55,7 +65,7 @@ Claude Code 2.1.345 の SSH セッションで、session-questions のペイン�
 - 項目があるあいだは、プロンプト入力欄の上に件数と「ペインを開く」ボタンが出ます。`/questions` でもペインを開けます。
 - 一覧はセッションごとに保存され、アプリを再起動しても戻ります。
 
-Claude にこのツールを使わせるには、CLAUDE.md などに「ユーザーに判断を求めたら `mcp__session-questions__items` に登録し、答えをもらったら消す」といった指示を書きます。
+何をいつ登録するかはツールの説明に書いてあるので、CLAUDE.md などに使い方の指示を書かなくても Claude はこのツールを使います。デフォルトブランチにあるコードへの指摘や残った作業は GitHub issue にするものとして、この一覧には入れません。
 
 Claude Code 2.1.330 で動作を確かめています（`plugin.json` の `engines["claude-code"]` は `>=2.1.330`）。
 
@@ -79,6 +89,8 @@ GitHub の issue と PR を片付け、レビューし、マージしてよい�
 | `/pr-review:review-by-change`  | 変更の性質に合うレビュースキルを選んで実行し、指摘に番号と扱い（直す／直さない／別の作業にする）を付けて直す。指摘を直したら `diff-test-quality`、最後に `fresh-approval` を呼ぶ |
 | `/pr-review:diff-test-quality` | 差分で変わったコードを Stryker で書き換え、壊してもテストが成功する分岐と、何も検出しないテストを一覧にする                                                                      |
 | `/pr-review:fresh-approval`    | レビューの経緯を渡さない複数のサブエージェントに、issue と差分だけから approve か却下かを判定させる                                                                              |
+
+「Stacked PR」「スタックして」と言われたときは、上の流れとは別に `/pr-review:stacked-pr` を使い、`gh stack` で PR をつなぎます。base をつけ替えただけの PR で代わりにしません。
 
 スキルの中から、次のものを呼びます。入っていないものは、そのスキルの該当する手順が使えません。
 
