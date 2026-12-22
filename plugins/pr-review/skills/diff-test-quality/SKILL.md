@@ -17,6 +17,7 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 - 依存を入れる：`npm ci --ignore-scripts`。Stryker は `npm install --no-save @stryker-mutator/core@<版> <ランナー>@<版>` で入れ、`package.json` を変えない。版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
 - worktree の `mise.toml` が信頼されず `node`・`npx` が mise のエラーで止まったら、そのコマンドの間だけ環境変数 `MISE_TRUSTED_CONFIG_PATHS` に worktree のパスを入れて実行する（`mise trust` で設定を書き換えない）。テストが実行されずに「失敗」と数えられることがあるので、必ず先にベースライン（書き換えなし）が成功することを確かめる。
 - TypeScript 7 のリポジトリでは、Stryker が tsconfig を書き換える前処理が `ts.parseConfigFileTextToJson is not a function` で止まる（`typescript` 7 のパッケージに JS の API が無いため）。設定に `"tsconfigFile": "no-such-tsconfig.json"` のような存在しないファイル名を入れて、前処理を止める。
+- Stryker はリポジトリ全体をサンドボックスにコピーし、全ファイルの型検査のコメントも書き換えようとする。大きな生成物（`public/` など）があるときは `"ignorePatterns"` で除き、`"disableTypeChecks": false` にする。git の状態を読む無関係なテストがサンドボックスで失敗するので、対象のテストだけを `include` に書いた専用の vitest の設定を `vitest.configFile` で渡す。
 - Stryker の既定の作業ディレクトリ `.stryker-tmp` はドットで始まるので、テストの検出（Jest の `testMatch` など）がドットのディレクトリを除くと、ベースラインでテストが 0 件になる。`"tempDirName": "stryker-tmp"` を設定に入れる。
 - Jest ランナーは `coverageAnalysis: "off"` なら jsdom の環境をそのまま使える。`perTest` にするときは `testEnvironment` を Stryker の環境に置き換える必要がある。
 
