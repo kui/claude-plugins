@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { applyMutant, originalCode } from "./mutant.mjs";
+import { createMutantApplier, originalCode } from "./mutant.mjs";
 import { runTests } from "./run-tests.mjs";
 
 function fail(message) {
@@ -92,9 +92,9 @@ async function rerunMutants(report) {
     );
   const known = new Set(tests.map((t) => t.label));
 
-  async function rerun(file, source, m) {
+  async function rerun(file, source, mutated, m) {
     const target = path.join(root, file);
-    fs.writeFileSync(target, applyMutant(source, m));
+    fs.writeFileSync(target, mutated);
     let outcome;
     try {
       outcome = await run();
@@ -116,11 +116,12 @@ async function rerunMutants(report) {
   for (const [file, { source, mutants }] of Object.entries(report.files)) {
     if (fs.readFileSync(path.join(root, file), "utf8") !== source)
       fail(`${file} differs from the source in the report.`);
+    const applyMutant = createMutantApplier(root, file, source);
     for (const m of mutants) {
       if (m.status === "Ignored") continue;
       let result;
       if (opts.all || m.status === "Killed")
-        result = await rerun(file, source, m);
+        result = await rerun(file, source, applyMutant(m), m);
       else if (EXCLUDED.includes(m.status))
         result = toResult(file, source, m, m.status.toLowerCase(), []);
       else continue;
