@@ -30,13 +30,13 @@ description: PR やブランチの変更の性質に合うレビュースキル�
   - 同じ書き換えを多くのファイル（目安は 20 以上）に行った：lint のルールの導入、API の移行など。
   - 構造を変えること自体が目的：リファクタリング、ファイルの分割・統合。1000 行を超えたファイルがあるときも含む。
 - 分岐を足す機能追加や、テスト・lint のルール・数十行程度の小さな修正：`code-review`（`Skill` で `code-review`、引数は effort と PR 番号かコミット）。
-- テストを足した・変えた変更：`pstack:principle-test-behavior-not-implementation` を読み、テストごとに「動作を壊したら失敗するか」「動作を変えずに内部だけ変えても成功するか」を確かめる。一覧から項目を消す壊し方や、「〜を含まない」だけの検査は、`pr-review:diff-test-quality` では見つからないことがある。
+- テストを足した・変えた変更（指摘の修正で足したテストも含む）：`pstack:principle-test-behavior-not-implementation` を読み、テストごとに「動作を壊したら失敗するか」「動作を変えずに内部だけ変えても成功するか」を確かめる。一覧から項目を消す壊し方や、「〜を含まない」だけの検査は、`pr-review:diff-test-quality` では見つからないことがある。
 - 分岐や状態の扱いを変える修正で、指摘を直し終えた後：`pr-review:diff-test-quality` で差分のテストの質（壊してもテストが成功する分岐、何も検出しないテスト）を確かめる。指摘の修正の前に実行すると、修正のたびにやり直しになる。足したテストは、同じ書き換えで失敗するようになったかを確かめる。
 
 ### 実行する順番
 
 1. `pstack:thermo-nuclear-code-quality-review` を使うなら最初に実行し、構造の指摘を直す。後に回すと差分が大きく変わり、ほかのレビューと approve がやり直しになる。
-2. 直した後の差分に、バグを探すスキル（`code-review`、`pstack:interrogate`、`pstack:statechart`、`pstack:blast-radius`、`security-review`）と、`pstack:principle-*` の観点を使い、指摘を直す。
+2. 直した後の差分に、バグを探すスキル（`code-review`、`pstack:interrogate`、`pstack:statechart`、`pstack:blast-radius`、`security-review`）と、`pstack:principle-make-operations-idempotent`・`pstack:principle-test-behavior-not-implementation` の観点を使い、指摘を直す。
 3. テストの質の確認と approve は、差分が固まってから行う。
 
 スキルがサブエージェントを使うよう指示していても（`security-review` など）、差分が数百行以内なら、このセッションで差分を追ってよい。そうしたときは報告に書く。

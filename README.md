@@ -95,7 +95,7 @@ GitHub の issue と PR を片付け、レビューし、マージしてよい�
 スキルの中から、次のものを呼びます。入っていないものは、そのスキルの該当する手順が使えません。
 
 - [pstack](https://github.com/michael-denyer/pstack-claude) の `pstack:interrogate`・`pstack:blast-radius`・`pstack:thermo-nuclear-code-quality-review`・`pstack:statechart`・`pstack:architect` と、`pstack:principle-make-operations-idempotent`・`pstack:principle-test-behavior-not-implementation`・`pstack:principle-fix-root-causes`
-- `pstack:statechart` は [mise](https://mise.jdx.dev/)（初回に TLC と Java をダウンロードする）。Windows では Node.js 22.18 以上も使う
+- `pstack:statechart` は [mise](https://mise.jdx.dev/)（初回に TLC と Java をダウンロードする）と、Node.js 22.18〜22.x か 23.6 以上（Windows 以外では Bun か Deno でもよい）
 - `code-review`・`security-review`（Claude Code に付いているスキル）
 - `gh` と、Stacked PR を作るときは `gh stack` と `gh-stack` スキル
 - デスクトップアプリの `start_session`・`SendMessage`（issue-cleanup が子セッションを始めてやり取りする）
