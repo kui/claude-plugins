@@ -94,12 +94,13 @@ GitHub の issue と PR を片付け、レビューし、マージしてよい�
 
 スキルの中から、次のものを呼びます。入っていないものは、そのスキルの該当する手順が使えません。
 
-- [pstack](https://github.com/michael-denyer/pstack-claude) の `pstack:interrogate`・`pstack:blast-radius`・`pstack:thermo-nuclear-code-quality-review`・`pstack:architect`
+- [pstack](https://github.com/michael-denyer/pstack-claude) の `pstack:interrogate`・`pstack:blast-radius`・`pstack:thermo-nuclear-code-quality-review`・`pstack:statechart`・`pstack:architect` と、`pstack:principle-make-operations-idempotent`・`pstack:principle-test-behavior-not-implementation`・`pstack:principle-fix-root-causes`
+- `pstack:statechart` は [mise](https://mise.jdx.dev/)（初回に TLC と Java をダウンロードする）と、Node.js 22.18〜22.x か 23.6 以上（Windows 以外では Bun か Deno でもよい）
 - `code-review`・`security-review`（Claude Code に付いているスキル）
 - `gh` と、Stacked PR を作るときは `gh stack` と `gh-stack` スキル
 - デスクトップアプリの `start_session`・`SendMessage`（issue-cleanup が子セッションを始めてやり取りする）
 - このリポジトリの session-questions の `mcp__session-questions__items`（判断に迷う指摘ややることを登録する）
-- diff-test-quality は Node.js と npm（Stryker を `npm install --no-save` で入れる）
+- diff-test-quality は Node.js 22.18 以上と npm（TypeScript のスクリプトをそのまま実行し、Stryker を `npm install --no-save` で入れる）
 - fresh-approval は Node.js 22.18 以上（判定するエージェントに渡すファイルを作る TypeScript のスクリプトを、そのまま実行する）
 
 インストールは session-questions と同じ手順で、プラグイン名を `pr-review` にします。

@@ -1,39 +1,69 @@
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
+export type TestResult = {
+  name: string;
+  label: string;
+  ok: boolean;
+  skipped: boolean;
+};
+export type TestRun = {
+  timeout: boolean;
+  status: number | null;
+  tests: TestResult[];
+};
+type TapRow = Omit<TestResult, "label"> & { depth: number };
+type JsonReport = {
+  testResults: {
+    name: string;
+    assertionResults: {
+      ancestorTitles: string[];
+      title: string;
+      status: string;
+    }[];
+  }[];
+};
+
 // node:test の TAP から末端のテストの結果を、--candidates と同じ "suite > test" の名前で返す。
-function parseTap(text) {
-  const rows = [];
+function parseTap(text: string): TestResult[] {
+  const rows: TapRow[] = [];
   for (const line of text.split(/\r?\n/)) {
     const m = /^(\s*)(not ok|ok) \d+ - (.*?)(?: # (SKIP|TODO).*)?$/.exec(line);
-    if (m)
-      rows.push({
-        depth: m[1].length / 4,
-        name: m[3].replace(/\\#/g, "#"),
-        ok: m[2] === "ok",
-        skipped: Boolean(m[4]),
-      });
+    if (!m) continue;
+    const [, indent = "", result, name = "", directive] = m;
+    rows.push({
+      depth: indent.length / 4,
+      name: name.replace(/\\#/g, "#"),
+      ok: result === "ok",
+      skipped: Boolean(directive),
+    });
   }
   // node:test は suite の結果行を子の後に出す。親は後ろにある最初の浅い行で、
   // 直前の行のほうが深ければその行は最後の子なので、葉ではない。
   return rows
     .map((r, i) => {
       const names = [r.name];
-      for (let j = i + 1, d = r.depth; j < rows.length && d > 0; j++)
-        if (rows[j].depth < d) {
-          names.unshift(rows[j].name);
-          d = rows[j].depth;
+      for (let j = i + 1, d = r.depth; j < rows.length && d > 0; j++) {
+        const later = rows[j];
+        if (later && later.depth < d) {
+          names.unshift(later.name);
+          d = later.depth;
         }
+      }
       const name = names.join(" > ");
       return { ...r, name, label: name };
     })
-    .filter((r, i, all) => i === 0 || all[i - 1].depth <= r.depth);
+    .filter((r, i, all) => {
+      const previous = all[i - 1];
+      return !previous || previous.depth <= r.depth;
+    });
 }
 
 // vitest と jest の JSON レポートは同じ形をしている。
-function parseJson(root, text) {
-  return JSON.parse(text).testResults.flatMap((f) => {
+function parseJson(root: string, text: string): TestResult[] {
+  const report: JsonReport = JSON.parse(text);
+  return report.testResults.flatMap((f) => {
     const file = path.relative(root, f.name).replaceAll("\\", "/");
     return f.assertionResults.map((a) => {
       const name = [...a.ancestorTitles, a.title].join(" > ");
@@ -48,14 +78,25 @@ function parseJson(root, text) {
 }
 
 // 無限ループになった書き換えのテストが残らないように、シェルの子プロセスまで止める。
-function killTree(child) {
+function killTree(child: ChildProcess): void {
+  if (child.pid === undefined) return;
   if (process.platform === "win32")
     spawnSync("taskkill", ["/T", "/F", "/PID", String(child.pid)]);
   else process.kill(-child.pid, "SIGKILL");
 }
 
 // json を渡すと、テストの結果を標準出力の TAP ではなく、そのパスの vitest・jest の JSON レポートから読む。
-export async function runTests({ command, root, json, timeoutMs }) {
+export async function runTests({
+  command,
+  root,
+  json,
+  timeoutMs,
+}: {
+  command: string;
+  root: string;
+  json: string | undefined;
+  timeoutMs: number;
+}): Promise<TestRun> {
   const jsonFile = json && path.resolve(root, json);
   if (jsonFile) fs.rmSync(jsonFile, { force: true });
   const child = spawn(command, {
@@ -65,13 +106,17 @@ export async function runTests({ command, root, json, timeoutMs }) {
     stdio: ["ignore", jsonFile ? "ignore" : "pipe", "ignore"],
   });
   let stdout = "";
-  child.stdout?.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
+  child.stdout
+    ?.setEncoding("utf8")
+    .on("data", (chunk: string) => (stdout += chunk));
   let timeout = false;
   const timer = setTimeout(() => {
     timeout = true;
     killTree(child);
   }, timeoutMs);
-  const status = await new Promise((resolve) => child.on("close", resolve));
+  const status = await new Promise<number | null>((resolve) =>
+    child.on("close", resolve),
+  );
   clearTimeout(timer);
   if (timeout) return { timeout, status, tests: [] };
   if (!jsonFile) return { timeout, status, tests: parseTap(stdout) };

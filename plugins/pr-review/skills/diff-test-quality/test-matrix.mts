@@ -3,10 +3,27 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { createMutantApplier, originalCode } from "./mutant.mjs";
-import { runTests } from "./run-tests.mjs";
+import {
+  createMutantApplier,
+  type Mutant,
+  originalCode,
+  type Report,
+} from "./mutant.mts";
+import { runTests, type TestRun } from "./run-tests.mts";
 
-function fail(message) {
+type Result = {
+  id: string;
+  file: string;
+  line: number;
+  mutator: string;
+  original: string;
+  replacement: string;
+  status: string;
+  killedBy: string[];
+};
+type Matrix = { tests: { name: string; label: string }[]; results: Result[] };
+
+function fail(message: string): never {
   console.error(message);
   process.exit(1);
 }
@@ -26,7 +43,7 @@ const { values: opts, positionals } = parseArgs({
 const command = positionals.join(" ");
 if (!opts.report || !opts.out || (!command && process.argv.includes("--")))
   fail(
-    "usage: node test-matrix.mjs --report <stryker json> --out <json> [--candidates <file>]\n" +
+    "usage: node test-matrix.mts --report <stryker json> --out <json> [--candidates <file>]\n" +
       "         [[--root <dir>] [--timeout <s>] [--all] [--json <vitest/jest json report>] -- <test command>]",
   );
 const root = path.resolve(opts.root);
@@ -39,9 +56,19 @@ const run = () =>
   });
 
 // レポートの status のうち、どのテストが書き換えを検出したのか決められず、判定から外すもの。
-const EXCLUDED = ["Timeout", "RuntimeError", "CompileError"];
+const EXCLUDED: Mutant["status"][] = [
+  "Timeout",
+  "RuntimeError",
+  "CompileError",
+];
 
-function toResult(file, source, m, status, killedBy) {
+function toResult(
+  file: string,
+  source: string,
+  m: Mutant,
+  status: string,
+  killedBy: string[],
+): Result {
   return {
     id: m.id,
     file,
@@ -54,7 +81,7 @@ function toResult(file, source, m, status, killedBy) {
   };
 }
 
-function readKilledBy(report) {
+function readKilledBy(report: Report): Matrix {
   const { testRunner, disableBail } = report.config ?? {};
   if (testRunner === "tap" || testRunner === "command")
     fail(
@@ -71,7 +98,7 @@ function readKilledBy(report) {
   );
   if (tests.length === 0) fail("the report has no tests.");
   const labels = new Map(tests.map((t) => [t.id, t.label]));
-  const results = [];
+  const results: Result[] = [];
   for (const [file, { source, mutants }] of Object.entries(report.files))
     for (const m of mutants)
       if (m.status === "Killed" || EXCLUDED.includes(m.status)) {
@@ -83,7 +110,7 @@ function readKilledBy(report) {
   return { tests, results };
 }
 
-async function rerunMutants(report) {
+async function rerunMutants(report: Report): Promise<Matrix> {
   const baseline = await run();
   const tests = baseline.tests.filter((t) => t.ok && !t.skipped);
   if (baseline.timeout || baseline.status !== 0 || tests.length === 0)
@@ -92,10 +119,15 @@ async function rerunMutants(report) {
     );
   const known = new Set(tests.map((t) => t.label));
 
-  async function rerun(file, source, mutated, m) {
+  async function rerun(
+    file: string,
+    source: string,
+    mutated: string,
+    m: Mutant,
+  ): Promise<Result> {
     const target = path.join(root, file);
     fs.writeFileSync(target, mutated);
-    let outcome;
+    let outcome: TestRun;
     try {
       outcome = await run();
     } finally {
@@ -112,14 +144,14 @@ async function rerunMutants(report) {
     return toResult(file, source, m, status, killedBy);
   }
 
-  const results = [];
+  const results: Result[] = [];
   for (const [file, { source, mutants }] of Object.entries(report.files)) {
     if (fs.readFileSync(path.join(root, file), "utf8") !== source)
       fail(`${file} differs from the source in the report.`);
     const applyMutant = createMutantApplier(root, file, source);
     for (const m of mutants) {
       if (m.status === "Ignored") continue;
-      let result;
+      let result: Result;
       if (opts.all || m.status === "Killed")
         result = await rerun(file, source, applyMutant(m), m);
       else if (EXCLUDED.includes(m.status))
@@ -134,13 +166,13 @@ async function rerunMutants(report) {
   return { tests, results };
 }
 
-const report = JSON.parse(fs.readFileSync(opts.report, "utf8"));
+const report: Report = JSON.parse(fs.readFileSync(opts.report, "utf8"));
 const { tests, results } = command
   ? await rerunMutants(report)
   : readKilledBy(report);
 
 // describe とテストの名前のつなぎ方はランナーで違う（vitest 5 は " > "、jest と mocha は空白）ので、そろえて比べる。
-const normalize = (name) => name.replaceAll(" > ", " ");
+const normalize = (name: string) => name.replaceAll(" > ", " ");
 const wanted = opts.candidates
   ? fs.readFileSync(opts.candidates, "utf8").split(/\r?\n/).filter(Boolean)
   : tests.map((t) => t.name);
@@ -150,15 +182,17 @@ const notFound = wanted.filter((name) => !knownNames.has(normalize(name)));
 const candidates = new Set(
   tests.filter((t) => wantedNames.has(normalize(t.name))).map((t) => t.label),
 );
-const kills = new Map(tests.map((t) => [t.label, new Set()]));
+const kills = new Map(tests.map((t) => [t.label, new Set<string>()]));
 for (const r of results)
   if (r.status === "killed")
     for (const t of r.killedBy) kills.get(t)?.add(r.id);
 
-const detectsNothing = [...candidates].filter((t) => kills.get(t).size === 0);
-const subsumed = [];
-for (const t of candidates) {
-  const mine = kills.get(t);
+const candidateKills = [...kills].filter(([t]) => candidates.has(t));
+const detectsNothing = candidateKills
+  .filter(([, mine]) => mine.size === 0)
+  .map(([t]) => t);
+const subsumed: { test: string; by: string; equal: boolean }[] = [];
+for (const [t, mine] of candidateKills) {
   if (mine.size === 0) continue;
   for (const [other, theirs] of kills) {
     if (other === t || theirs.size < mine.size) continue;
