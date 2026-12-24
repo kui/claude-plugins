@@ -1,11 +1,4 @@
-// approve を判定するエージェントに渡すファイル（差分、issue、モデルごとの指示文）を作り、PR の head のコミットをローカルに取得する。
-// 指示文は、同じフォルダーの prompt.md の {{…}} を埋めて作る。PR と issue には書き込まない。
-//
-// 使い方（対象のリポジトリの作業ツリーの中で実行する）:
-//   node prepare.mjs --pr <番号> --out <出力先> --models <モデル>[,<モデル>...] \
-//     [--record <issue の番号>=<ファイル>]... [--requirements <ファイル>]
-// --record は、ファイルの中身を、その issue の本文のあとに「この issue への記録」として足す。
-// --requirements は、閉じる issue がない PR で、issue の代わりに渡す要件のファイル。
+// approve を判定するエージェントに渡すファイルを作る。使い方は SKILL.md の手順 1 にある。
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -45,8 +38,10 @@ function run(command, ...args) {
 }
 
 function fetchCommit(ref) {
+  // FETCH_HEAD は、同じ作業ツリーで動いているほかの fetch に書き換えられるので読まない
+  const [commit] = run("git", "ls-remote", "origin", ref).split("\t");
   run("git", "fetch", "--quiet", "origin", ref);
-  return run("git", "rev-parse", "FETCH_HEAD").trim();
+  return commit;
 }
 
 function readRecords(issueNumbers) {
@@ -101,7 +96,7 @@ const pr = JSON.parse(
 const issues = issuesDocument(pr.closingIssuesReferences);
 const diff = run("gh", "pr", "diff", opts.pr);
 
-const head = fetchCommit(`pull/${opts.pr}/head`);
+const head = fetchCommit(`refs/pull/${opts.pr}/head`);
 if (head !== pr.headRefOid)
   fail(
     `PR の head が ${pr.headRefOid} から ${head} に変わった。もう一度実行する`,
