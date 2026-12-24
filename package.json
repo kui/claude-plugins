@@ -13,6 +13,7 @@
   },
   "devDependencies": {
     "@anthropic-ai/claude-code": "2.1.330",
+    "@types/node": "22.20.8",
     "oxlint": "1.94.0"
   },
   "trustedDependencies": [
