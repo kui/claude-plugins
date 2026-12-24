@@ -1,6 +1,6 @@
 // approve を判定するエージェントに渡すファイルを作る。使い方は SKILL.md の手順 1 にある。
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -15,25 +15,14 @@ const { values: opts } = parseArgs({
   options: {
     pr: { type: "string" },
     out: { type: "string" },
-    models: { type: "string" },
     record: { type: "string", multiple: true, default: [] },
     requirements: { type: "string" },
   },
 });
-const models = (opts.models ?? "").split(",").map((m) => m.trim());
-if (
-  !opts.pr ||
-  !/^\d+$/.test(opts.pr) ||
-  !opts.out ||
-  !models.every(isModelName)
-) {
+if (!opts.pr || !/^\d+$/.test(opts.pr) || !opts.out) {
   fail(
-    "usage: prepare.mts --pr N --out DIR --models M[,M...] [--record ISSUE=FILE]... [--requirements FILE]",
+    "usage: prepare.mts --pr N --out DIR [--record ISSUE=FILE]... [--requirements FILE]",
   );
-}
-
-function isModelName(name: string): boolean {
-  return /^[\w.-]+$/.test(name);
 }
 
 function fail(message: string): never {
@@ -42,8 +31,17 @@ function fail(message: string): never {
 }
 
 function run(command: string, ...args: string[]): string {
+  return runWithEnv({}, command, ...args);
+}
+
+function runWithEnv(
+  env: Record<string, string>,
+  command: string,
+  ...args: string[]
+): string {
   return execFileSync(command, args, {
     encoding: "utf8",
+    env: { ...process.env, ...env },
     maxBuffer: 256 * 1024 * 1024,
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -55,6 +53,27 @@ function fetchCommit(ref: string): string {
   if (!commit) fail(`origin に ${ref} がない`);
   run("git", "fetch", "--quiet", "origin", ref);
   return commit;
+}
+
+function exportCommit(commit: string, dir: string): void {
+  rmSync(dir, { recursive: true, force: true });
+  // 作業ツリーのインデックスを書き換えないよう、一時的なインデックスを使う
+  const index = `${dir}.index`;
+  const env = { GIT_INDEX_FILE: index };
+  runWithEnv(env, "git", "read-tree", commit);
+  // 作業ツリーのサブフォルダーで実行しても、リポジトリの全体を書き出す
+  runWithEnv(
+    env,
+    "git",
+    "-C",
+    repo,
+    "-c",
+    "core.longpaths=true",
+    "checkout-index",
+    "--all",
+    `--prefix=${dir}/`,
+  );
+  rmSync(index);
 }
 
 function readRecords(
@@ -99,6 +118,8 @@ function issuesDocument(refs: IssueRef[]): string {
     .join("\n");
 }
 
+const repo = run("git", "rev-parse", "--show-toplevel").trim();
+
 const pr: PullRequest = JSON.parse(
   run(
     "gh",
@@ -134,33 +155,31 @@ const diffFile = `${out}/pr${opts.pr}.diff`;
 writeFileSync(issuesFile, issues);
 writeFileSync(diffFile, diff);
 
-const template = readFileSync(join(import.meta.dirname, "prompt.md"), "utf8");
-const repo = run("git", "rev-parse", "--show-toplevel").trim();
+const headDir = `${out}/pr${opts.pr}-head`;
+const baseDir = `${out}/pr${opts.pr}-base`;
+exportCommit(head, headDir);
+exportCommit(base, baseDir);
 
-console.log(`head: ${head}`);
-console.log(`base: ${base} (${pr.baseRefName})`);
+const values: Record<string, string> = {
+  issues: issuesFile,
+  diff: diffFile,
+  headDir,
+  baseDir,
+  baseBranch: pr.baseRefName,
+};
+const promptFile = `${out}/pr${opts.pr}-prompt.md`;
+const template = readFileSync(join(import.meta.dirname, "prompt.md"), "utf8");
+writeFileSync(
+  promptFile,
+  template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+    const value = values[key];
+    if (value === undefined) fail(`prompt.md の {{${key}}} が不明`);
+    return value;
+  }),
+);
+
+console.log(`head: ${head} (${headDir})`);
+console.log(`base: ${base} (${pr.baseRefName}, ${baseDir})`);
 console.log(`issues: ${issuesFile}`);
 console.log(`diff: ${diffFile}`);
-for (const [i, model] of models.entries()) {
-  // 同じモデルを effort を変えて 2 つ使う設定でも、ファイルと書き出し先を分ける
-  const name = models.indexOf(model) === i ? model : `${model}-${i + 1}`;
-  const values: Record<string, string> = {
-    issues: issuesFile,
-    diff: diffFile,
-    repo,
-    head,
-    base,
-    baseBranch: pr.baseRefName,
-    worktree: `${out}/approve-${opts.pr}-${name}`,
-  };
-  const promptFile = `${out}/prompt-${opts.pr}-${name}.md`;
-  writeFileSync(
-    promptFile,
-    template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
-      const value = values[key];
-      if (value === undefined) fail(`prompt.md の {{${key}}} が不明`);
-      return value;
-    }),
-  );
-  console.log(`prompt (${model}): ${promptFile}`);
-}
+console.log(`prompt: ${promptFile}`);
