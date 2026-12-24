@@ -100,6 +100,7 @@ GitHub の issue と PR を片付け、レビューし、マージしてよい�
 - デスクトップアプリの `start_session`・`SendMessage`（issue-cleanup が子セッションを始めてやり取りする）
 - このリポジトリの session-questions の `mcp__session-questions__items`（判断に迷う指摘ややることを登録する）
 - diff-test-quality は Node.js と npm（Stryker を `npm install --no-save` で入れる）
+- fresh-approval は Node.js 20.11 以上（判定するエージェントに渡すファイルを作るスクリプトを実行する）
 
 インストールは session-questions と同じ手順で、プラグイン名を `pr-review` にします。
 
