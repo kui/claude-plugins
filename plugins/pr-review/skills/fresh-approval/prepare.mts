@@ -4,6 +4,13 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
+type IssueRef = { number: number; url: string };
+type PullRequest = {
+  headRefOid: string;
+  baseRefName: string;
+  closingIssuesReferences: IssueRef[];
+};
+
 const { values: opts } = parseArgs({
   options: {
     pr: { type: "string" },
@@ -14,22 +21,27 @@ const { values: opts } = parseArgs({
   },
 });
 const models = (opts.models ?? "").split(",").map((m) => m.trim());
-if (!/^\d+$/.test(opts.pr ?? "") || !opts.out || !models.every(isModelName)) {
+if (
+  !opts.pr ||
+  !/^\d+$/.test(opts.pr) ||
+  !opts.out ||
+  !models.every(isModelName)
+) {
   fail(
-    "usage: prepare.mjs --pr N --out DIR --models M[,M...] [--record ISSUE=FILE]... [--requirements FILE]",
+    "usage: prepare.mts --pr N --out DIR --models M[,M...] [--record ISSUE=FILE]... [--requirements FILE]",
   );
 }
 
-function isModelName(name) {
+function isModelName(name: string): boolean {
   return /^[\w.-]+$/.test(name);
 }
 
-function fail(message) {
+function fail(message: string): never {
   console.error(message);
   process.exit(1);
 }
 
-function run(command, ...args) {
+function run(command: string, ...args: string[]): string {
   return execFileSync(command, args, {
     encoding: "utf8",
     maxBuffer: 256 * 1024 * 1024,
@@ -37,27 +49,31 @@ function run(command, ...args) {
   });
 }
 
-function fetchCommit(ref) {
+function fetchCommit(ref: string): string {
   // FETCH_HEAD は、同じ作業ツリーで動いているほかの fetch に書き換えられるので読まない
   const [commit] = run("git", "ls-remote", "origin", ref).split("\t");
+  if (!commit) fail(`origin に ${ref} がない`);
   run("git", "fetch", "--quiet", "origin", ref);
   return commit;
 }
 
-function readRecords(issueNumbers) {
+function readRecords(
+  issueNumbers: number[],
+): { number: number; text: string }[] {
   return opts.record.map((arg) => {
-    const m = /^(\d+)=(.+)$/.exec(arg);
-    if (!m) fail(`--record は <issue の番号>=<ファイル> で書く: ${arg}`);
-    const number = Number(m[1]);
+    const [, issue, file] = /^(\d+)=(.+)$/.exec(arg) ?? [];
+    if (!issue || !file)
+      fail(`--record は <issue の番号>=<ファイル> で書く: ${arg}`);
+    const number = Number(issue);
     if (!issueNumbers.includes(number))
       fail(
         `--record の issue ${number} は、PR ${opts.pr} が閉じる issue にない`,
       );
-    return { number, text: readFileSync(m[2], "utf8").trim() };
+    return { number, text: readFileSync(file, "utf8").trim() };
   });
 }
 
-function issuesDocument(refs) {
+function issuesDocument(refs: IssueRef[]): string {
   const records = readRecords(refs.map((r) => r.number));
   if (refs.length === 0) {
     if (!opts.requirements)
@@ -72,7 +88,7 @@ function issuesDocument(refs) {
     );
   return refs
     .map(({ number, url }) => {
-      const { title, body } = JSON.parse(
+      const { title, body }: { title: string; body: string } = JSON.parse(
         run("gh", "issue", "view", url, "--json", "title,body"),
       );
       const added = records
@@ -83,7 +99,7 @@ function issuesDocument(refs) {
     .join("\n");
 }
 
-const pr = JSON.parse(
+const pr: PullRequest = JSON.parse(
   run(
     "gh",
     "pr",
@@ -128,7 +144,7 @@ console.log(`diff: ${diffFile}`);
 for (const [i, model] of models.entries()) {
   // 同じモデルを effort を変えて 2 つ使う設定でも、ファイルと書き出し先を分ける
   const name = models.indexOf(model) === i ? model : `${model}-${i + 1}`;
-  const values = {
+  const values: Record<string, string> = {
     issues: issuesFile,
     diff: diffFile,
     repo,
@@ -140,9 +156,10 @@ for (const [i, model] of models.entries()) {
   const promptFile = `${out}/prompt-${opts.pr}-${name}.md`;
   writeFileSync(
     promptFile,
-    template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-      if (values[key] === undefined) fail(`prompt.md の {{${key}}} が不明`);
-      return values[key];
+    template.replace(/\{\{(\w+)\}\}/g, (_, key: string) => {
+      const value = values[key];
+      if (value === undefined) fail(`prompt.md の {{${key}}} が不明`);
+      return value;
     }),
   );
   console.log(`prompt (${model}): ${promptFile}`);

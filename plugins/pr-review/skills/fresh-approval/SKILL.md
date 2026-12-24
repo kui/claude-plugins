@@ -22,10 +22,10 @@ description: レビューと指摘の修正が終わった PR の最終的な差
 
 ### 1. 渡すものを作る
 
-このスキルのフォルダーの `prepare.mjs` を、対象のリポジトリの作業ツリーの中で実行する。PR と issue には書き込まない。
+このスキルのフォルダーの `prepare.mts` を、対象のリポジトリの作業ツリーの中で実行する。PR と issue には書き込まない。
 
 ```
-node <このスキルのフォルダー>/prepare.mjs --pr <番号> --out <スクラッチパッド> --models <モデル>,<モデル> \
+node "${CLAUDE_SKILL_DIR}/prepare.mts" --pr <番号> --out <スクラッチパッド> --models <モデル>,<モデル> \
   [--record <issue の番号>=<ファイル>]... [--requirements <ファイル>]
 ```
 
@@ -66,4 +66,4 @@ node <このスキルのフォルダー>/prepare.mjs --pr <番号> --out <スク
 
 ## 終わったら
 
-- 実行中に見つけたこのスキルの問題点・不足は、報告に書く。インストールされたこのスキルのファイルはプラグインの更新で上書きされるので直さない。直すのは kui/claude-plugins リポジトリの `plugins/pr-review/skills/fresh-approval/` の `SKILL.md`・`prepare.mjs`・`prompt.md`（指示文のテンプレート）。
+- 実行中に見つけたこのスキルの問題点・不足は、報告に書く。インストールされたこのスキルのファイルはプラグインの更新で上書きされるので直さない。直すのは kui/claude-plugins リポジトリの `plugins/pr-review/skills/fresh-approval/` の `SKILL.md`・`prepare.mts`・`prompt.md`（指示文のテンプレート）。
