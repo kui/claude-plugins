@@ -6,9 +6,11 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { originalCode } from "./mutant.mjs";
+import { originalCode, type Report } from "./mutant.mts";
 
-function fail(message) {
+type LineRange = { file: string; start: number; end: number };
+
+function fail(message: string): never {
   console.error(message);
   process.exit(1);
 }
@@ -25,14 +27,15 @@ const { values: opts, positionals: paths } = parseArgs({
 });
 if (!opts.base || paths.length === 0)
   fail(
-    "usage: node stryker-diff.mjs --base <commit> [--root <dir>] [--config <stryker config>] [--report <json>] [--full <file>]... -- <file>...",
+    "usage: node stryker-diff.mts --base <commit> [--root <dir>] [--config <stryker config>] [--report <json>] [--full <file>]... -- <file>...",
   );
+const { base } = opts;
 const root = path.resolve(opts.root);
 const reportFile = path.resolve(root, opts.report);
 
 // パスを絞ると名前の変更が「全部の行を追加」になるので、絞らずに取って、あとで選ぶ。
-function changedRanges() {
-  const git = (...args) =>
+function changedRanges(): LineRange[] {
+  const git = (...args: string[]) =>
     execFileSync("git", ["-c", "core.quotePath=false", ...args], {
       cwd: root,
       encoding: "utf8",
@@ -51,29 +54,30 @@ function changedRanges() {
     "--no-ext-diff",
     "--src-prefix=a/",
     "--dst-prefix=b/",
-    opts.base,
+    base,
   ).split("\n");
-  const ranges = [];
-  let file;
+  const ranges: LineRange[] = [];
+  let file: string | undefined;
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith("+++ ")) file = lines[i].slice(6).trimEnd();
-    const m = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(lines[i]);
+    const line = lines[i] ?? "";
+    if (line.startsWith("+++ ")) file = line.slice(6).trimEnd();
+    const m = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
     if (!m) continue;
     const removed = Number(m[1] ?? 1);
     const start = Number(m[2]);
     const added = Number(m[3] ?? 1);
     // 中身の行が "+++ " や "@@ " で始まることがあるので、読み飛ばす。
     i += removed + added;
-    if (added > 0 && selected.has(file))
+    if (added > 0 && file !== undefined && selected.has(file))
       ranges.push({ file, start, end: start + added - 1 });
   }
   return ranges;
 }
 
 // `[id].ts` のような名前が glob として読まれないようにする。
-const escapeGlob = (file) => file.replace(/[[\]*?]/g, "[$&]");
+const escapeGlob = (file: string) => file.replace(/[[\]*?]/g, "[$&]");
 
-function findConfig() {
+function findConfig(): string {
   if (opts.config) return path.resolve(root, opts.config);
   for (const prefix of ["", "."])
     for (const suffix of [".conf", ".config"])
@@ -107,7 +111,7 @@ const baseSource = configFile.endsWith(".json")
   ? `const base = ${fs.readFileSync(configFile, "utf8")};`
   : `import base from ${JSON.stringify(pathToFileURL(configFile).href)};`;
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-diff-"));
-let status;
+let status: number | null;
 try {
   const tempConfig = path.join(tempDir, "stryker.config.mjs");
   fs.writeFileSync(
@@ -135,9 +139,9 @@ export default {
 if (status !== 0 || !fs.existsSync(reportFile))
   fail(`Stryker failed (exit ${status}).`);
 
-const oneLine = (code) => code.replace(/\s+/g, " ").trim();
-const counts = {};
-const report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
+const oneLine = (code: string) => code.replace(/\s+/g, " ").trim();
+const counts: Record<string, number> = {};
+const report: Report = JSON.parse(fs.readFileSync(reportFile, "utf8"));
 for (const [file, { source, mutants }] of Object.entries(report.files))
   for (const m of mutants) {
     counts[m.status] = (counts[m.status] ?? 0) + 1;
