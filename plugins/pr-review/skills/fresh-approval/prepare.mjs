@@ -49,10 +49,6 @@ function fetchCommit(ref) {
   return run("git", "rev-parse", "FETCH_HEAD").trim();
 }
 
-function isAncestor(ancestor, commit) {
-  return run("git", "merge-base", ancestor, commit).trim() === ancestor;
-}
-
 function readRecords(issueNumbers) {
   return opts.record.map((arg) => {
     const m = /^(\d+)=(.+)$/.exec(arg);
@@ -111,49 +107,42 @@ if (head !== pr.headRefOid)
     `PR の head が ${pr.headRefOid} から ${head} に変わった。もう一度実行する`,
   );
 
-const defaultBranch = JSON.parse(
-  run("gh", "repo", "view", "--json", "defaultBranchRef"),
-).defaultBranchRef.name;
-const base =
-  pr.baseRefName === defaultBranch
-    ? undefined
-    : fetchCommit(`refs/heads/${pr.baseRefName}`);
-if (base && !isAncestor(base, head))
-  console.error(
-    `警告: 下のブランチ ${pr.baseRefName} の head ${base} が PR の head に含まれていない。先に PR を rebase する`,
-  );
+// マージ先のブランチは PR を作ったあとに進むので、その head ではなく、gh pr diff が比べている分岐点を渡す
+const base = run(
+  "git",
+  "merge-base",
+  fetchCommit(`refs/heads/${pr.baseRefName}`),
+  head,
+).trim();
+if (base === head) fail(`PR ${opts.pr} はマージ済みで、比べる相手がない`);
 
-const slash = (path) => path.replaceAll("\\", "/");
-const out = slash(resolve(opts.out));
+const out = resolve(opts.out).replaceAll("\\", "/");
 mkdirSync(out, { recursive: true });
-const issuesFile = join(out, `pr${opts.pr}-issues.md`);
-const diffFile = join(out, `pr${opts.pr}.diff`);
+const issuesFile = `${out}/pr${opts.pr}-issues.md`;
+const diffFile = `${out}/pr${opts.pr}.diff`;
 writeFileSync(issuesFile, issues);
 writeFileSync(diffFile, diff);
 
-// {{base}} のある行は、デフォルトブランチへの PR では当てはまらないので消す
-const template = readFileSync(join(import.meta.dirname, "prompt.md"), "utf8")
-  .split("\n")
-  .filter((line) => base || !line.includes("{{base}}"))
-  .join("\n");
+const template = readFileSync(join(import.meta.dirname, "prompt.md"), "utf8");
 const repo = run("git", "rev-parse", "--show-toplevel").trim();
 
 console.log(`head: ${head}`);
-if (base) console.log(`base: ${base} (${pr.baseRefName})`);
-console.log(`issues: ${slash(issuesFile)}`);
-console.log(`diff: ${slash(diffFile)}`);
+console.log(`base: ${base} (${pr.baseRefName})`);
+console.log(`issues: ${issuesFile}`);
+console.log(`diff: ${diffFile}`);
 for (const [i, model] of models.entries()) {
   // 同じモデルを effort を変えて 2 つ使う設定でも、ファイルと書き出し先を分ける
   const name = models.indexOf(model) === i ? model : `${model}-${i + 1}`;
   const values = {
-    issues: slash(issuesFile),
-    diff: slash(diffFile),
+    issues: issuesFile,
+    diff: diffFile,
     repo,
     head,
     base,
+    baseBranch: pr.baseRefName,
     worktree: `${out}/approve-${opts.pr}-${name}`,
   };
-  const promptFile = join(out, `prompt-${opts.pr}-${name}.md`);
+  const promptFile = `${out}/prompt-${opts.pr}-${name}.md`;
   writeFileSync(
     promptFile,
     template.replace(/\{\{(\w+)\}\}/g, (_, key) => {
@@ -161,5 +150,5 @@ for (const [i, model] of models.entries()) {
       return values[key];
     }),
   );
-  console.log(`prompt (${model}): ${slash(promptFile)}`);
+  console.log(`prompt (${model}): ${promptFile}`);
 }
