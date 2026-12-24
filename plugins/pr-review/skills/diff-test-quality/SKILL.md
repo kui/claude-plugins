@@ -21,21 +21,37 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 - Stryker の既定の作業ディレクトリ `.stryker-tmp` はドットで始まるので、テストの検出（Jest の `testMatch` など）がドットのディレクトリを除くと、ベースラインでテストが 0 件になる。`"tempDirName": "stryker-tmp"` を設定に入れる。
 - Jest ランナーは `coverageAnalysis: "off"` なら jsdom の環境をそのまま使える。`perTest` にするときは `testEnvironment` を Stryker の環境に置き換える必要がある。
 
-## 1. 差分の範囲を決める
+## 1. 対象を決める
 
-```bash
-git diff --unified=0 <base>...HEAD -- <ソースのディレクトリ>
-```
+書き換えるファイルを選ぶ。`git diff --name-only <base>...HEAD -- <ソースのディレクトリ>` のうち、テストファイル、型だけの宣言、コメントだけの変更は除く。変わった行の範囲は、手順 2 の `stryker-diff.mjs` が取る。
 
-`@@ -a,b +c,d @@` の `+c,d` から、変わった行の範囲（`c` から `c+d-1`）をファイルごとに取る。テストファイル、型だけの宣言、コメントだけの変更は除く。Stryker の `mutate` には `"src/foo.ts:10-20"` の形で行の範囲を書ける。
+どのユニットテストも import していないファイル（エントリーポイントなど。`grep -rn "<ファイル名>" test` で確かめる）は、Stryker では `NoCoverage` にしかならないので対象から外し、「E2E でしか確かめていない差分」として報告に書く。
 
-どのユニットテストも import していないファイル（エントリーポイントなど。`grep -rn "<ファイル名>" test` で確かめる）は、Stryker では `NoCoverage` にしかならないので `mutate` から外し、「E2E でしか確かめていない差分」として報告に書く。
-
-判定の対象にするテストは、差分で追加・変更したテストにする。差分の追加行から `test("…")`・`it("…")` の名前を拾い、`describe` の名前と `" > "` でつないだ完全な名前を 1 行ずつファイルに書く（手順 5 の `--candidates`）。
+判定の対象にするテストは、差分で追加・変更したテストにする。差分の追加行から `test("…")`・`it("…")` の名前を拾い、`describe` の名前と `" > "` でつないだ完全な名前（例：`clamp > 下限`）を 1 行ずつファイルに書く（手順 5 の `--candidates`）。
 
 ## 2. Stryker を実行する
 
-テストランナーに合わせて設定を書く。`node:test` を `tsx` で実行するリポジトリの例：
+```bash
+node "${CLAUDE_SKILL_DIR}/stryker-diff.mjs" --root <worktree> --base <比較の基準のコミット> \
+  -- <手順 1 で選んだファイル…>
+```
+
+`stryker-diff.mjs` は、`<base>` との分岐点から変わった行だけを `mutate` に入れて Stryker を実行し、残った書き換え（`Survived`・`NoCoverage`・`Timeout`）を、場所・元のコード（`-`）・書き換え後（`+`）つきで表示する。レポートは `reports/mutation.json` に出る（`--report` で変えられる）。
+
+設定は、worktree の直下にある Stryker の設定ファイルを引き継ぐ。別の設定を使うときは `--config` で渡す。`mutate`・`disableBail`・`incremental`・`reporters`・`jsonReporter`・`thresholds.break` はスクリプトが上書きするので、書かなくてよい。
+
+リポジトリに設定がないか、「0. 準備」の調整が要るときは、テストランナーに合わせて設定を書く。vitest の例：
+
+```json
+{
+  "testRunner": "vitest",
+  "coverageAnalysis": "perTest",
+  "concurrency": 2,
+  "timeoutMS": 20000
+}
+```
+
+`node:test` を `tsx` で実行するリポジトリでは、`testRunner` を次に置き換える：
 
 ```json
 {
@@ -50,19 +66,14 @@ git diff --unified=0 <base>...HEAD -- <ソースのディレクトリ>
       "{{hookFile}}",
       "{{testFile}}"
     ]
-  },
-  "mutate": ["src/lib/foo.ts:40-120"],
-  "coverageAnalysis": "perTest",
-  "reporters": ["json", "clear-text"],
-  "jsonReporter": { "fileName": "reports/mutation.json" },
-  "concurrency": 2,
-  "timeoutMS": 20000
+  }
 }
 ```
 
-- `testFiles` は、差分のコードを呼ぶユニットテストのファイルに絞ると速い。E2E は入れない。
-- vitest・jest・mocha のランナーは、テスト単位の `killedBy` をレポートに入れる。tap-runner はテストファイルを 1 件のテストとして扱う（`tap-test-runner.js` の `tapResultToTestResult` が `id: fileName` にする）ので、テスト単位の表は手順 5 で作る。
-- 数分以上かかるので、バックグラウンドで実行する（`node node_modules/@stryker-mutator/core/bin/stryker.js run`）。
+- 実行するテストは、差分のコードを呼ぶユニットテストのファイルに絞ると速い（tap は `tap.testFiles`、vitest は `vitest.configFile` で渡す設定の `include`）。E2E は入れない。
+- vitest・jest・mocha のランナーは、書き換えごとに失敗したテストを `killedBy` に入れる。[`disableBail`](https://stryker-mutator.io/docs/stryker-js/configuration/#disablebail-boolean) は既定の `false` だと最初に失敗した 1 件だけなので、`stryker-diff.mjs` が `true` にして全部入れる（手順 5 で使う）。書き換えごとに残りのテストも実行する分、遅くなる。
+- tap-runner はテストファイルを 1 件のテストとして扱うので、`disableBail: true` でも `killedBy` はファイル単位にしかならない。テスト単位の表は、手順 5 で書き換えを当て直して作る。
+- 数分以上かかるので、バックグラウンドで実行する。
 - すべての書き換えが `Survived` になったら、テストの不足ではなく計測の失敗を疑う。書き換えが有効になっていない。
 
 ### テストが workerd などの別の実行環境で動くとき
@@ -72,22 +83,23 @@ git diff --unified=0 <base>...HEAD -- <ソースのディレクトリ>
 - vitest ランナー：サンドボックスの中でテストプールを起動できず、最初のテスト実行で止まる（`Failed to start cloudflare-pool worker`）。
 - command ランナー：Stryker は環境変数で書き換えを切り替えるが、その環境変数が workerd の中に届かないので、すべての書き換えが `Survived` になる。
 
-このときは、Stryker では書き換えを作るだけにして、当てるのは `apply-mutants.mjs` で行う。
+このときは、Stryker では書き換えを作るだけにして、当てるのは `test-matrix.mjs` で行う。
 
-1. command ランナーと `"inPlace": true`、`"concurrency": 1` で Stryker を実行し、`reports/mutation.json` を作る（結果の状態は使わない）。
-2. `apply-mutants.mjs` で、書き換えを 1 件ずつソースに直接当ててテストを実行する。書き換えは Stryker と同じく括弧で囲んで当てる。囲まないと `a && b ?? ""` のように別の式になる。
+1. `--config` で command ランナーと `"inPlace": true`、`"concurrency": 1` の設定を渡して `stryker-diff.mjs` を実行し、`reports/mutation.json` を作る（結果の状態は使わない）。
+2. `test-matrix.mjs` に `--all` を付けて、レポートの状態にかかわらず、書き換えを 1 件ずつソースに直接当ててテストを実行する。
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/apply-mutants.mjs" --root <worktree> \
-  --report reports/mutation.json --out <スクラッチパッド>/mutants.json --json <worktree>/vt.json \
-  -- npx vitest run --project <プロジェクト> --reporter=json --outputFile=<worktree>/vt.json
+node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" --all --root <worktree> \
+  --report <worktree>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
+  --timeout 180 --candidates <手順 1 のファイル> --json vt.json \
+  -- "npx vitest run --project <プロジェクト> --reporter=json --outputFile=vt.json"
 ```
 
-結果の `failed` が空のものが `Survived`、空でないものが `Killed` で、`failed` に失敗したテストの名前が入る。手順 3・4 はこの結果で読み、手順 5 の表も `failed` から作る（`test-matrix.mjs` は使わない）。1 件ごとにテストを実行するので、200 件で 20 分ほどかかる。バックグラウンドで実行する。
+結果の `results[]` の `status` を、手順 3・4 で Stryker の状態の代わりに読む（`survived` が `Survived`、`killed` が `Killed`、`timeout` が `Timeout`）。`error` は、テストを読み込めないか、`beforeAll` などテスト以外の場所で失敗したもの。書き換えは検出できているのでテストの不足に数えないが、どのテストが検出したかは分からない。`detectsNothing`・`subsumed` も同時に出るので、手順 5 では実行し直さずこの結果を使う。1 件ごとにテストを実行するので、200 件で 20 分ほどかかる。バックグラウンドで実行する。
 
 ## 3. テストの不足を読む
 
-`reports/mutation.json` の `files.<file>.mutants[]` を見る。差分の範囲の書き換えのうち：
+`stryker-diff.mjs` の表示を読む。`Killed` を含む全部は `reports/mutation.json` の `files.<file>.mutants[]` にある。差分の範囲の書き換えのうち：
 
 - `Survived`：壊してもテストが成功した。テストの不足の候補。
 - `NoCoverage`：どのテストも通らない。テストの不足。
@@ -100,6 +112,16 @@ node "${CLAUDE_SKILL_DIR}/apply-mutants.mjs" --root <worktree> \
 
 ## 5. 無駄なテストを判定する
 
+vitest・jest・mocha では、手順 2 のレポートから判定する。テストは実行し直さない。
+
+```bash
+node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
+  --report reports/mutation.json --out <スクラッチパッド>/matrix.json \
+  --candidates <手順 1 のファイル>
+```
+
+tap では、`--` のあとにテストのコマンドを渡し、worktree で実行する（別の場所から実行するときは `--root <worktree>`）。`Killed` の書き換えを 1 件ずつ当て直し、どのテストが失敗したかを TAP の出力から記録して、元に戻す。
+
 ```bash
 node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
   --report reports/mutation.json --out <スクラッチパッド>/matrix.json \
@@ -107,16 +129,19 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
   -- "<node の絶対パス> --import tsx --test --test-reporter=tap --test-timeout=10000 <テストファイル…>"
 ```
 
-- `test-matrix.mjs` はテストの出力を TAP として読む。jest のリポジトリでは使えず、jest ランナーの `killedBy` も、書き換えごとに最初に失敗したテスト 1 件しか入らない（`coverageAnalysis: "off"` のとき）。jest では、この手順を省いて理由を報告に書くか、`apply-mutants.mjs` に `npx jest --json --outputFile=<file>` を渡して `failed` から表を作る。
-- `Killed` の書き換えを 1 件ずつ当て直し、どのテストが失敗したかを記録して、元に戻す。
+- `notFound`：候補のうち、実行したテストに同じ名前がないもの。名前の書き間違いか、テストが実行されていない。直して実行し直すまで、そのテストは判定できていない。`test.each` の名前は、展開後の名前で書く。
 - `detectsNothing`：差分のコードのどの書き換えでも失敗しないテスト。差分のコードについては何も守っていない（ほかのコードを守っている可能性はあるので、そのテストが何を呼んでいるかを読んで報告に書く）。
 - `subsumed`：失敗させる書き換えの集合が、別のテストの集合に含まれるテスト。`equal: true` なら互いに同じ集合。
-- `excluded` の `timeout`・`error`・`survived`（Stryker では失敗したのに、当て直すと成功したもの）は判定から外れている。フレークの疑いとして報告に書く。
-- 判定は、Stryker で書き換えたファイルについてだけ正しい。別のファイル（例：content-root）を確かめるテストは、そのファイルの書き換えがなければ「含まれる」「何も検出しない」と誤って出る。候補のテストが確かめるソースのファイルは、すべて `mutate` に入れる（差分の行の範囲に限らず、そのファイル全体でよい）。それができないテストは候補から外す。
+- `excluded` は判定から外した書き換え。
+  - `timeout`・`runtimeerror`・`compileerror`：どのテストが検出したかが分からないので、これだけを検出するテストは `detectsNothing` に誤って出る。`excluded` の書き換えの場所と照らして確かめる。
+  - `error`・`survived`（当て直したときだけ出る）：Stryker では失敗したのに、当て直すとテストを実行できなかったものと、成功したもの。フレークの疑いとして報告に書く。
+- 完全な名前が同じテストは区別できず、1 件にまとまる（vitest のレポートと `--json` の当て直しは同じファイルの中、jest・mocha のレポートと tap の当て直しは全ファイルの中）。候補に同じ名前のテストがあれば、判定から外す。
+- jest のレポートにはスキップしたテストも入り、`detectsNothing` に出る。無駄なテストに数えない。
+- 判定は、Stryker で書き換えたファイルについてだけ正しい。別のファイル（例：content-root）を確かめるテストは、そのファイルの書き換えがなければ「含まれる」「何も検出しない」と誤って出る。候補のテストが確かめるソースのファイルは、`stryker-diff.mjs` の `--full <ファイル>`（複数回書ける）に渡して、ファイル全体を書き換える。それができないテストは候補から外す。
 
 ## 6. 報告と修正
 
 - 指摘には `pr-review:review-by-change` の「指摘の番号と扱いの書き方」の形で番号・扱い・理由を付ける。
   - テストの不足：手順 3・4 の結果。書き換えの場所（`file:line`）、元のコード、書き換え後、足すべきテスト。
   - 無駄なテスト：手順 5 の結果。扱いは原則「直さない（報告のみ）」。
-- テストを足したら、同じ設定で Stryker を実行し直し、対象の書き換えが `Killed` になったことを確かめてから報告する。
+- テストを足したら、同じ引数で `stryker-diff.mjs` を実行し直し、対象の書き換えが `Killed` になったことを確かめてから報告する。
