@@ -16,6 +16,7 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 - 対象の PR の head から、自分専用の worktree をスクラッチパッドに作る（`git worktree add --detach <dir> origin/<branch>`）。子セッションや自分の作業ツリーでは実行しない。終わったら `git worktree remove --force <dir>` で消す。
 - 依存を入れる：`npm ci --ignore-scripts`。Stryker は `npm install --no-save @stryker-mutator/core@<版> <ランナー>@<版>` で入れ、`package.json` を変えない。版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
 - worktree の `mise.toml` が信頼されず `node`・`npx` が mise のエラーで止まったら、そのコマンドの間だけ環境変数 `MISE_TRUSTED_CONFIG_PATHS` に worktree のパスを入れて実行する（`mise trust` で設定を書き換えない）。テストが実行されずに「失敗」と数えられることがあるので、必ず先にベースライン（書き換えなし）が成功することを確かめる。
+- `stryker-diff.mts` と `test-matrix.mts` は Node.js 22.18 以上で実行する。対象のリポジトリの `mise.toml` などが古い Node.js を選ぶと、`Unknown file extension ".mts"` で止まるので、22.18 以上の `node` の絶対パスで実行する。`stryker-diff.mts` は Stryker も同じ `node` で動かすので、テストがその版で成功することも確かめる。
 - TypeScript 7 のリポジトリでは、Stryker が tsconfig を書き換える前処理が `ts.parseConfigFileTextToJson is not a function` で止まる（`typescript` 7 のパッケージに JS の API が無いため）。設定に `"tsconfigFile": "no-such-tsconfig.json"` のような存在しないファイル名を入れて、前処理を止める。
 - Stryker はリポジトリ全体をサンドボックスにコピーし、全ファイルの型検査のコメントも書き換えようとする。大きな生成物（`public/` など）があるときは `"ignorePatterns"` で除き、`"disableTypeChecks": false` にする。git の状態を読む無関係なテストがサンドボックスで失敗するので、対象のテストだけを `include` に書いた専用の vitest の設定を `vitest.configFile` で渡す。
 - Stryker の既定の作業ディレクトリ `.stryker-tmp` はドットで始まるので、テストの検出（Jest の `testMatch` など）がドットのディレクトリを除くと、ベースラインでテストが 0 件になる。`"tempDirName": "stryker-tmp"` を設定に入れる。
@@ -23,7 +24,7 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 
 ## 1. 対象を決める
 
-書き換えるファイルを選ぶ。`git diff --name-only <base>...HEAD -- <ソースのディレクトリ>` のうち、テストファイル、型だけの宣言、コメントだけの変更は除く。変わった行の範囲は、手順 2 の `stryker-diff.mjs` が取る。
+書き換えるファイルを選ぶ。`git diff --name-only <base>...HEAD -- <ソースのディレクトリ>` のうち、テストファイル、型だけの宣言、コメントだけの変更は除く。変わった行の範囲は、手順 2 の `stryker-diff.mts` が取る。
 
 どのユニットテストも import していないファイル（エントリーポイントなど。`grep -rn "<ファイル名>" test` で確かめる）は、Stryker では `NoCoverage` にしかならないので対象から外し、「E2E でしか確かめていない差分」として報告に書く。
 
@@ -32,11 +33,11 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 ## 2. Stryker を実行する
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/stryker-diff.mjs" --root <worktree> --base <比較の基準のコミット> \
+node "${CLAUDE_SKILL_DIR}/stryker-diff.mts" --root <worktree> --base <比較の基準のコミット> \
   -- <手順 1 で選んだファイル…>
 ```
 
-`stryker-diff.mjs` は、`<base>` との分岐点から変わった行だけを `mutate` に入れて Stryker を実行し、残った書き換え（`Survived`・`NoCoverage`・`Timeout`）を、場所・元のコード（`-`）・書き換え後（`+`）つきで表示する。レポートは `reports/mutation.json` に出る（`--report` で変えられる）。
+`stryker-diff.mts` は、`<base>` との分岐点から変わった行だけを `mutate` に入れて Stryker を実行し、残った書き換え（`Survived`・`NoCoverage`・`Timeout`）を、場所・元のコード（`-`）・書き換え後（`+`）つきで表示する。レポートは `reports/mutation.json` に出る（`--report` で変えられる）。
 
 設定は、worktree の直下にある Stryker の設定ファイルを引き継ぐ。別の設定を使うときは `--config` で渡す。`mutate`・`disableBail`・`incremental`・`reporters`・`jsonReporter`・`thresholds.break` はスクリプトが上書きするので、書かなくてよい。
 
@@ -71,7 +72,7 @@ node "${CLAUDE_SKILL_DIR}/stryker-diff.mjs" --root <worktree> --base <比較の�
 ```
 
 - 実行するテストは、差分のコードを呼ぶユニットテストのファイルに絞ると速い（tap は `tap.testFiles`、vitest は `vitest.configFile` で渡す設定の `include`）。E2E は入れない。
-- vitest・jest・mocha のランナーは、書き換えごとに失敗したテストを `killedBy` に入れる。[`disableBail`](https://stryker-mutator.io/docs/stryker-js/configuration/#disablebail-boolean) は既定の `false` だと最初に失敗した 1 件だけなので、`stryker-diff.mjs` が `true` にして全部入れる（手順 5 で使う）。書き換えごとに残りのテストも実行する分、遅くなる。
+- vitest・jest・mocha のランナーは、書き換えごとに失敗したテストを `killedBy` に入れる。[`disableBail`](https://stryker-mutator.io/docs/stryker-js/configuration/#disablebail-boolean) は既定の `false` だと最初に失敗した 1 件だけなので、`stryker-diff.mts` が `true` にして全部入れる（手順 5 で使う）。書き換えごとに残りのテストも実行する分、遅くなる。
 - tap-runner はテストファイルを 1 件のテストとして扱うので、`disableBail: true` でも `killedBy` はファイル単位にしかならない。テスト単位の表は、手順 5 で書き換えを当て直して作る。
 - 数分以上かかるので、バックグラウンドで実行する。
 - すべての書き換えが `Survived` になったら、テストの不足ではなく計測の失敗を疑う。書き換えが有効になっていない。
@@ -83,13 +84,13 @@ node "${CLAUDE_SKILL_DIR}/stryker-diff.mjs" --root <worktree> --base <比較の�
 - vitest ランナー：サンドボックスの中でテストプールを起動できず、最初のテスト実行で止まる（`Failed to start cloudflare-pool worker`）。
 - command ランナー：Stryker は環境変数で書き換えを切り替えるが、その環境変数が workerd の中に届かないので、すべての書き換えが `Survived` になる。
 
-このときは、Stryker では書き換えを作るだけにして、当てるのは `test-matrix.mjs` で行う。
+このときは、Stryker では書き換えを作るだけにして、当てるのは `test-matrix.mts` で行う。
 
-1. `--config` で command ランナーと `"inPlace": true`、`"concurrency": 1` の設定を渡して `stryker-diff.mjs` を実行し、`reports/mutation.json` を作る（結果の状態は使わない）。
-2. `test-matrix.mjs` に `--all` を付けて、レポートの状態にかかわらず、書き換えを 1 件ずつソースに直接当ててテストを実行する。
+1. `--config` で command ランナーと `"inPlace": true`、`"concurrency": 1` の設定を渡して `stryker-diff.mts` を実行し、`reports/mutation.json` を作る（結果の状態は使わない）。
+2. `test-matrix.mts` に `--all` を付けて、レポートの状態にかかわらず、書き換えを 1 件ずつソースに直接当ててテストを実行する。
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" --all --root <worktree> \
+node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
   --report <worktree>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
   --timeout 180 --candidates <手順 1 のファイル> --json vt.json \
   -- "npx vitest run --project <プロジェクト> --reporter=json --outputFile=vt.json"
@@ -99,7 +100,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" --all --root <worktree> \
 
 ## 3. テストの不足を読む
 
-`stryker-diff.mjs` の表示を読む。`Killed` を含む全部は `reports/mutation.json` の `files.<file>.mutants[]` にある。差分の範囲の書き換えのうち：
+`stryker-diff.mts` の表示を読む。`Killed` を含む全部は `reports/mutation.json` の `files.<file>.mutants[]` にある。差分の範囲の書き換えのうち：
 
 - `Survived`：壊してもテストが成功した。テストの不足の候補。
 - `NoCoverage`：どのテストも通らない。テストの不足。
@@ -115,7 +116,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" --all --root <worktree> \
 vitest・jest・mocha では、手順 2 のレポートから判定する。テストは実行し直さない。
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
+node "${CLAUDE_SKILL_DIR}/test-matrix.mts" \
   --report reports/mutation.json --out <スクラッチパッド>/matrix.json \
   --candidates <手順 1 のファイル>
 ```
@@ -123,7 +124,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
 tap では、`--` のあとにテストのコマンドを渡し、worktree で実行する（別の場所から実行するときは `--root <worktree>`）。`Killed` の書き換えを 1 件ずつ当て直し、どのテストが失敗したかを TAP の出力から記録して、元に戻す。
 
 ```bash
-node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
+node "${CLAUDE_SKILL_DIR}/test-matrix.mts" \
   --report reports/mutation.json --out <スクラッチパッド>/matrix.json \
   --timeout 60 --candidates <手順 1 のファイル> \
   -- "<node の絶対パス> --import tsx --test --test-reporter=tap --test-timeout=10000 <テストファイル…>"
@@ -137,11 +138,11 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mjs" \
   - `error`・`survived`（当て直したときだけ出る）：Stryker では失敗したのに、当て直すとテストを実行できなかったものと、成功したもの。フレークの疑いとして報告に書く。
 - 完全な名前が同じテストは区別できず、1 件にまとまる（vitest のレポートと `--json` の当て直しは同じファイルの中、jest・mocha のレポートと tap の当て直しは全ファイルの中）。候補に同じ名前のテストがあれば、判定から外す。
 - jest のレポートにはスキップしたテストも入り、`detectsNothing` に出る。無駄なテストに数えない。
-- 判定は、Stryker で書き換えたファイルについてだけ正しい。別のファイル（例：content-root）を確かめるテストは、そのファイルの書き換えがなければ「含まれる」「何も検出しない」と誤って出る。候補のテストが確かめるソースのファイルは、`stryker-diff.mjs` の `--full <ファイル>`（複数回書ける）に渡して、ファイル全体を書き換える。それができないテストは候補から外す。
+- 判定は、Stryker で書き換えたファイルについてだけ正しい。別のファイル（例：content-root）を確かめるテストは、そのファイルの書き換えがなければ「含まれる」「何も検出しない」と誤って出る。候補のテストが確かめるソースのファイルは、`stryker-diff.mts` の `--full <ファイル>`（複数回書ける）に渡して、ファイル全体を書き換える。それができないテストは候補から外す。
 
 ## 6. 報告と修正
 
 - 指摘には `pr-review:review-by-change` の「指摘の番号と扱いの書き方」の形で番号・扱い・理由を付ける。
   - テストの不足：手順 3・4 の結果。書き換えの場所（`file:line`）、元のコード、書き換え後、足すべきテスト。
   - 無駄なテスト：手順 5 の結果。扱いは原則「直さない（報告のみ）」。
-- テストを足したら、同じ引数で `stryker-diff.mjs` を実行し直し、対象の書き換えが `Killed` になったことを確かめてから報告する。
+- テストを足したら、同じ引数で `stryker-diff.mts` を実行し直し、対象の書き換えが `Killed` になったことを確かめてから報告する。
