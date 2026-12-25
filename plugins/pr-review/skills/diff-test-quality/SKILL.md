@@ -120,15 +120,15 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
    ```bash
    PLAYWRIGHT_JSON_OUTPUT_FILE=pw.json node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
      --report <worktree>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
-     --timeout 180 --candidates <手順 1 のファイル> --json pw.json \
+     --timeout 180 --candidates <「1. 対象を決める」で作ったファイル> --json pw.json \
      -- "npx playwright test --reporter=json --retries=0 <テストファイル…>"
    ```
 
-- ユニットテストで残った書き換えだけを確かめるときは、手順 1 を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。
-- テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。
+- ユニットテストで残った書き換えだけを確かめるときは、上の 1（`stryker-diff.mts` で書き換えを作る）を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。
+- テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。ビルドのコマンドが型検査も実行するなら、型検査は外す。型エラーになった書き換えが、テストを実行しないまま `error` になる。
 - `--fully-parallel` を付けると、1 つのファイルの中のテストも並列に実行されて速くなる。順番に依存するテストがあるファイルには付けない。
 - 1 件ごとにブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞る。
-- 結果の読み方は、上の workerd の場合と同じ。ただし `beforeAll` の失敗は `error` にならず、その describe の最初のテストが検出したことになる。残りのテストは実行されないので、`detectsNothing` と `subsumed` に出ても無駄なテストとは限らない。
+- 結果の読み方は、上の workerd の場合と同じ。ただし `beforeAll` の失敗は `error` にならず、その describe の最初のテストが検出したことになる。`test.describe.serial` の中で失敗したときも同じで、後ろのテストは実行されない。実行されなかったテストは、`detectsNothing` と `subsumed` に出ても無駄なテストとは限らない。
 
 ## 3. テストの不足を読む
 
