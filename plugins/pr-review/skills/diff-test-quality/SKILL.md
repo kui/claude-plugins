@@ -104,7 +104,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
 
 Stryker には Playwright のランナーがない。書き換えを環境変数で切り替える command ランナーも、ブラウザーの中で動くコードには届かない。上の workerd の場合と同じく、Stryker では書き換えを作るだけにして、`test-matrix.mts` で 1 件ずつ当てる。
 
-1. 次の設定を `--config` で渡して `stryker-diff.mts` を実行する。テストの代わりにすぐ成功するコマンドを渡すので、すべて `Survived` になる（結果の状態は使わない）。
+1. 次の設定を `--config` で、`reports/mutation-pw.json` を `--report` で渡して `stryker-diff.mts` を実行する。`--report` を省くと、ユニットテストで作ったレポートを上書きする。テストの代わりにすぐ成功するコマンドを渡すので、すべて `Survived` になる（結果の状態は使わない）。
 
    ```json
    {
@@ -119,12 +119,12 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 
    ```bash
    PLAYWRIGHT_JSON_OUTPUT_FILE=pw.json node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
-     --report <worktree>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
+     --report <worktree>/reports/mutation-pw.json --out <スクラッチパッド>/matrix-pw.json \
      --timeout 180 --candidates <「1. 対象を決める」で作ったファイル> --json pw.json \
      -- "npx playwright test --reporter=json --retries=0 <テストファイル…>"
    ```
 
-- ユニットテストで残った書き換えだけを確かめるときは、上の 1（`stryker-diff.mts` で書き換えを作る）を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。
+- ユニットテストで残った書き換えだけを確かめるときは、上の 1（`stryker-diff.mts` で書き換えを作る）を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。ユニットテストが workerd で動くリポジトリでは、レポートが全件 `Survived` なので `--survived` で絞れない。全件を当てた結果と、ユニットテストの `matrix.json` の両方で `survived` のものを、残った書き換えとする。
 - テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。ビルドのコマンドが型検査も実行するなら、型検査は外す。型エラーになった書き換えが、テストを実行しないまま `error` になる。
 - `--fully-parallel` を付けると、1 つのファイルの中のテストも並列に実行されて速くなる。順番に依存するテストがあるファイルには付けない。
 - 1 件ごとにブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞る。
