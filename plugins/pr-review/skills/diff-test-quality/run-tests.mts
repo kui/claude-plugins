@@ -24,6 +24,13 @@ type JsonReport = {
     }[];
   }[];
 };
+type PlaywrightSuite = {
+  title: string;
+  file: string;
+  specs: { title: string; tests: { status: string }[] }[];
+  suites?: PlaywrightSuite[];
+};
+type PlaywrightReport = { suites: PlaywrightSuite[] };
 
 // node:test の TAP から末端のテストの結果を、--candidates と同じ "suite > test" の名前で返す。
 function parseTap(text: string): TestResult[] {
@@ -61,8 +68,7 @@ function parseTap(text: string): TestResult[] {
 }
 
 // vitest と jest の JSON レポートは同じ形をしている。
-function parseJson(root: string, text: string): TestResult[] {
-  const report: JsonReport = JSON.parse(text);
+function parseVitest(root: string, report: JsonReport): TestResult[] {
   return report.testResults.flatMap((f) => {
     const file = path.relative(root, f.name).replaceAll("\\", "/");
     return f.assertionResults.map((a) => {
@@ -77,6 +83,35 @@ function parseJson(root: string, text: string): TestResult[] {
   });
 }
 
+// 一番外側の suite はファイルで、内側の suite が describe。複数のプロジェクトで実行したテストは 1 つの spec にまとまっている。
+function parsePlaywright({ suites }: PlaywrightReport): TestResult[] {
+  function visit(suite: PlaywrightSuite, titles: string[]): TestResult[] {
+    const specs = suite.specs.map((spec) => {
+      // 名前のない describe の title は空文字。
+      const name = [...titles, spec.title].filter(Boolean).join(" > ");
+      return {
+        name,
+        label: `${suite.file.replaceAll("\\", "/")} > ${name}`,
+        // Playwright 1.65 以前の spec.ok は、最初のプロジェクトの結果しか表さない。
+        ok: spec.tests.every((t) => t.status !== "unexpected"),
+        skipped: spec.tests.every((t) => t.status === "skipped"),
+      };
+    });
+    const nested = (suite.suites ?? []).flatMap((s) =>
+      visit(s, [...titles, s.title]),
+    );
+    return [...specs, ...nested];
+  }
+  return suites.flatMap((file) => visit(file, []));
+}
+
+function parseJson(root: string, text: string): TestResult[] {
+  const report: JsonReport | PlaywrightReport = JSON.parse(text);
+  return "suites" in report
+    ? parsePlaywright(report)
+    : parseVitest(root, report);
+}
+
 // 無限ループになった書き換えのテストが残らないように、シェルの子プロセスまで止める。
 function killTree(child: ChildProcess): void {
   if (child.pid === undefined) return;
@@ -85,7 +120,7 @@ function killTree(child: ChildProcess): void {
   else process.kill(-child.pid, "SIGKILL");
 }
 
-// json を渡すと、テストの結果を標準出力の TAP ではなく、そのパスの vitest・jest の JSON レポートから読む。
+// json を渡すと、テストの結果を標準出力の TAP ではなく、そのパスの vitest・jest・Playwright の JSON レポートから読む。
 export async function runTests({
   command,
   root,
