@@ -87,7 +87,8 @@ function parseVitest(root: string, report: JsonReport): TestResult[] {
 function parsePlaywright({ suites }: PlaywrightReport): TestResult[] {
   function visit(suite: PlaywrightSuite, titles: string[]): TestResult[] {
     const specs = suite.specs.map((spec) => {
-      const name = [...titles, spec.title].join(" > ");
+      // 名前のない describe の title は空文字。
+      const name = [...titles, spec.title].filter(Boolean).join(" > ");
       return {
         name,
         label: `${suite.file.replaceAll("\\", "/")} > ${name}`,

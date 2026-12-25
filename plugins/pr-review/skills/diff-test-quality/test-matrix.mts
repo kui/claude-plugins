@@ -37,14 +37,19 @@ const { values: opts, positionals } = parseArgs({
     root: { type: "string", default: "." },
     timeout: { type: "string", default: "120" },
     all: { type: "boolean", default: false },
+    survived: { type: "boolean", default: false },
     json: { type: "string" },
   },
 });
 const command = positionals.join(" ");
-if (!opts.report || !opts.out || (!command && process.argv.includes("--")))
+if (
+  !opts.report ||
+  !opts.out ||
+  (!command && (opts.survived || process.argv.includes("--")))
+)
   fail(
     "usage: node test-matrix.mts --report <stryker json> --out <json> [--candidates <file>]\n" +
-      "         [[--root <dir>] [--timeout <s>] [--all] [--json <vitest/jest/playwright json report>] -- <test command>]",
+      "         [[--root <dir>] [--timeout <s>] [--all | --survived] [--json <vitest/jest/playwright json report>] -- <test command>]",
   );
 const root = path.resolve(opts.root);
 const run = () =>
@@ -110,6 +115,13 @@ function readKilledBy(report: Report): Matrix {
   return { tests, results };
 }
 
+// --survived は、別のテストで残った書き換えだけを当て直す。
+function shouldRerun({ status }: Mutant): boolean {
+  if (opts.all) return true;
+  if (opts.survived) return status === "Survived" || status === "NoCoverage";
+  return status === "Killed";
+}
+
 async function rerunMutants(report: Report): Promise<Matrix> {
   const baseline = await run();
   const tests = baseline.tests.filter((t) => t.ok && !t.skipped);
@@ -152,8 +164,7 @@ async function rerunMutants(report: Report): Promise<Matrix> {
     for (const m of mutants) {
       if (m.status === "Ignored") continue;
       let result: Result;
-      if (opts.all || m.status === "Killed")
-        result = await rerun(file, source, applyMutant(m), m);
+      if (shouldRerun(m)) result = await rerun(file, source, applyMutant(m), m);
       else if (EXCLUDED.includes(m.status))
         result = toResult(file, source, m, m.status.toLowerCase(), []);
       else continue;
@@ -205,7 +216,9 @@ for (const [t, mine] of candidateKills) {
 
 const excluded = results
   .filter(
-    (r) => r.status !== "killed" && !(opts.all && r.status === "survived"),
+    (r) =>
+      r.status !== "killed" &&
+      !((opts.all || opts.survived) && r.status === "survived"),
   )
   .map((r) => ({ id: r.id, status: r.status }));
 fs.writeFileSync(
