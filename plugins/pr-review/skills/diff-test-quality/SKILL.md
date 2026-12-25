@@ -115,7 +115,7 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
    }
    ```
 
-2. 環境変数 `PLAYWRIGHT_JSON_OUTPUT_FILE` と `--json` に同じパスを渡して、`test-matrix.mts` を実行する。
+2. 環境変数 `PLAYWRIGHT_JSON_OUTPUT_FILE` と `--json` に同じパスを渡して、`test-matrix.mts` を実行する。Playwright 1.43 以前にはこの環境変数がないので、代わりに `PLAYWRIGHT_JSON_OUTPUT_NAME` を使う。
 
    ```bash
    PLAYWRIGHT_JSON_OUTPUT_FILE=pw.json node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \

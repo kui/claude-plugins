@@ -27,7 +27,7 @@ type JsonReport = {
 type PlaywrightSuite = {
   title: string;
   file: string;
-  specs: { title: string; ok: boolean; tests: { status: string }[] }[];
+  specs: { title: string; tests: { status: string }[] }[];
   suites?: PlaywrightSuite[];
 };
 type PlaywrightReport = { suites: PlaywrightSuite[] };
@@ -92,7 +92,8 @@ function parsePlaywright({ suites }: PlaywrightReport): TestResult[] {
       return {
         name,
         label: `${suite.file.replaceAll("\\", "/")} > ${name}`,
-        ok: spec.ok,
+        // Playwright 1.65 以前の spec.ok は、最初のプロジェクトの結果しか表さない。
+        ok: spec.tests.every((t) => t.status !== "unexpected"),
         skipped: spec.tests.every((t) => t.status === "skipped"),
       };
     });
