@@ -44,7 +44,7 @@ const command = positionals.join(" ");
 if (!opts.report || !opts.out || (!command && process.argv.includes("--")))
   fail(
     "usage: node test-matrix.mts --report <stryker json> --out <json> [--candidates <file>]\n" +
-      "         [[--root <dir>] [--timeout <s>] [--all] [--json <vitest/jest json report>] -- <test command>]",
+      "         [[--root <dir>] [--timeout <s>] [--all] [--json <vitest/jest/playwright json report>] -- <test command>]",
   );
 const root = path.resolve(opts.root);
 const run = () =>

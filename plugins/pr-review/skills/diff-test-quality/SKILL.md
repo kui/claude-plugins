@@ -26,7 +26,9 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 
 書き換えるファイルを選ぶ。`git diff --name-only <base>...HEAD -- <ソースのディレクトリ>` のうち、テストファイル、型だけの宣言、コメントだけの変更は除く。変わった行の範囲は、手順 2 の `stryker-diff.mts` が取る。
 
-どのユニットテストも import していないファイル（エントリーポイントなど。`grep -rn "<ファイル名>" test` で確かめる）は、Stryker では `NoCoverage` にしかならないので対象から外し、「E2E でしか確かめていない差分」として報告に書く。
+確かめるテストが Playwright にしかないファイルは、手順 2 の「Playwright のテストで確かめるとき」で実行する。ユニットテストと Playwright のテストの両方があるファイルは、先にユニットテストで実行し、残った書き換えを Playwright のテストで確かめる。
+
+どのテストも通らないファイル（エントリーポイントなど。`grep -rn "<ファイル名>" test` で確かめる）は、`NoCoverage` にしかならないので対象から外し、「テストで確かめていない差分」として報告に書く。
 
 判定の対象にするテストは、差分で追加・変更したテストにする。差分の追加行から `test("…")`・`it("…")` の名前を拾い、`describe` の名前と `" > "` でつないだ完全な名前（例：`clamp > 下限`）を 1 行ずつファイルに書く（手順 5 の `--candidates`）。
 
@@ -71,7 +73,7 @@ node "${CLAUDE_SKILL_DIR}/stryker-diff.mts" --root <worktree> --base <比較の�
 }
 ```
 
-- 実行するテストは、差分のコードを呼ぶユニットテストのファイルに絞ると速い（tap は `tap.testFiles`、vitest は `vitest.configFile` で渡す設定の `include`）。E2E は入れない。
+- 実行するテストは、差分のコードを呼ぶユニットテストのファイルに絞ると速い（tap は `tap.testFiles`、vitest は `vitest.configFile` で渡す設定の `include`）。Playwright のテストは入れない（下の「Playwright のテストで確かめるとき」で実行する）。
 - vitest・jest・mocha のランナーは、書き換えごとに失敗したテストを `killedBy` に入れる。[`disableBail`](https://stryker-mutator.io/docs/stryker-js/configuration/#disablebail-boolean) は既定の `false` だと最初に失敗した 1 件だけなので、`stryker-diff.mts` が `true` にして全部入れる（手順 5 で使う）。書き換えごとに残りのテストも実行する分、遅くなる。
 - tap-runner はテストファイルを 1 件のテストとして扱うので、`disableBail: true` でも `killedBy` はファイル単位にしかならない。テスト単位の表は、手順 5 で書き換えを当て直して作る。
 - 数分以上かかるので、バックグラウンドで実行する。
@@ -97,6 +99,35 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
 ```
 
 結果の `results[]` の `status` を、手順 3・4 で Stryker の状態の代わりに読む（`survived` が `Survived`、`killed` が `Killed`、`timeout` が `Timeout`）。`error` は、テストを読み込めないか、`beforeAll` などテスト以外の場所で失敗したもの。書き換えは検出できているのでテストの不足に数えないが、どのテストが検出したかは分からない。`detectsNothing`・`subsumed` も同時に出るので、手順 5 では実行し直さずこの結果を使う。1 件ごとにテストを実行するので、200 件で 20 分ほどかかる。バックグラウンドで実行する。
+
+### Playwright のテストで確かめるとき
+
+Stryker には Playwright のランナーがない。書き換えを環境変数で切り替える command ランナーも、ブラウザーの中で動くコードには届かない。上の workerd の場合と同じく、Stryker では書き換えを作るだけにして、`test-matrix.mts` で 1 件ずつ当てる。
+
+1. 次の設定を `--config` で渡して `stryker-diff.mts` を実行する。テストの代わりにすぐ成功するコマンドを渡すので、すべて `Survived` になる（結果の状態は使わない）。
+
+   ```json
+   {
+     "testRunner": "command",
+     "commandRunner": { "command": "node --version" },
+     "coverageAnalysis": "off",
+     "tsconfigFile": "no-such-tsconfig.json"
+   }
+   ```
+
+2. 環境変数 `PLAYWRIGHT_JSON_OUTPUT_FILE` と `--json` に同じパスを渡して、`test-matrix.mts` を実行する。
+
+   ```bash
+   PLAYWRIGHT_JSON_OUTPUT_FILE=pw.json node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
+     --report <worktree>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
+     --timeout 180 --candidates <手順 1 のファイル> --json pw.json \
+     -- "npx playwright test --reporter=json --retries=0 <テストファイル…>"
+   ```
+
+- テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。
+- `--fully-parallel` を付けると、1 つのファイルの中のテストも並列に実行されて速くなる。順番に依存するテストがあるファイルには付けない。
+- 1 件ごとにブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞る。
+- 結果の読み方は、上の workerd の場合と同じ。
 
 ## 3. テストの不足を読む
 
