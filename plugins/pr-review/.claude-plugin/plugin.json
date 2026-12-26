@@ -1,6 +1,6 @@
 {
   "name": "pr-review",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "古い issue の片付け、変更に合うレビュー、差分のテストの質の確認、経緯を知らないエージェントによる approve、Stacked PR の作成を行うスキル",
   "author": { "name": "kui" },
   "license": "MIT",
