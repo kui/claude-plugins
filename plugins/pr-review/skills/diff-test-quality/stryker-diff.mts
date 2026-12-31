@@ -45,11 +45,11 @@ function changedRanges(): LineRange[] {
     git("ls-files", "-z", "--error-unmatch", "--", ...paths).split("\0"),
   );
   const mergeBase = git("merge-base", base, "HEAD").trim();
-  // "M\0file\0" の並び。名前の変更は "R087\0old\0new\0"。
+  // ":100644 100644 <sha> <sha> M\0file\0" の並び。名前の変更は "… R087\0old\0new\0"。
   const entries = git(
     "diff",
     "--relative",
-    "--name-status",
+    "--raw",
     "-z",
     "--find-renames",
     "--diff-filter=d",
@@ -59,11 +59,15 @@ function changedRanges(): LineRange[] {
   const ranges: LineRange[] = [];
   try {
     for (let i = 0; i + 1 < entries.length;) {
-      const status = entries[i++] ?? "";
+      const meta = (entries[i++] ?? "").split(" ");
+      const [oldMode = "", newMode, , , status = ""] = meta;
       const before = entries[i++] ?? "";
       const file = status.startsWith("R") ? (entries[i++] ?? "") : before;
-      if (!selected.has(file)) continue;
-      const old = status === "A" ? "" : git("show", `${mergeBase}:./${before}`);
+      // モード 160000 はサブモジュールで、読むファイルがない。000000 はその側にファイルがない。
+      if (!selected.has(file) || newMode === "160000") continue;
+      const old = [":000000", ":160000"].includes(oldMode)
+        ? ""
+        : git("show", `${mergeBase}:./${before}`);
       const current = fs.readFileSync(path.join(root, file), "utf8");
       for (const [start, count] of addedLines(tempDir, old, current))
         ranges.push({ file, start, end: start + count - 1 });
