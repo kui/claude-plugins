@@ -90,7 +90,7 @@ GitHub の issue と PR を片付け、レビューし、マージしてよい�
 | `/pr-review:diff-test-quality` | 差分で変わったコードを Stryker で書き換え、壊してもテストが成功する分岐と、何も検出しないテストを一覧にする                                                                      |
 | `/pr-review:fresh-approval`    | レビューの経緯を渡さない複数のサブエージェントに、issue と差分だけから approve か却下かを判定させる                                                                              |
 
-「Stacked PR」「スタックして」と言われたときは、上の流れとは別に `/pr-review:stacked-pr` を使い、`gh stack` で PR をつなぎます。base をつけ替えただけの PR で代わりにしません。
+「Stacked PR」「スタックして」と言われたときと、Stack に入っている PR をマージするときは、上の流れとは別に `/pr-review:stacked-pr` を使い、`gh stack` で PR をつなぎます。base をつけ替えただけの PR で代わりにしません。
 
 スキルの中から、次のものを呼びます。入っていないものは、そのスキルの該当する手順が使えません。
 

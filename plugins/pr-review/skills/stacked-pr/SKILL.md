@@ -16,11 +16,11 @@ description: 「Stacked PR」「スタックして」「PR をスタックする
 
 マージする前に、その PR が Stack に入っているかを `gh api repos/<owner>/<repo>/pulls/<PR 番号> --jq .stack` で調べる。`null` なら入っていない。入っていれば、`number` が Stack の番号、`position` が下から何番目か（1 が一番下。マージ済みの PR も数える）、`size` が Stack の PR の数。
 
-Stack に入っている PR は `gh pr merge` でマージできない（`This pull request is part of a stack and must be merged using the asynchronous merge REST API` で断られる）。`gh stack merge <PR 番号> --yes --merge` でマージする。
+Stack に入っている PR は `gh pr merge` でマージできない（`This pull request is part of a stack and must be merged using the asynchronous merge REST API` で断られる）。`gh stack merge <PR 番号> --yes <方法のフラグ>` でマージする。`<方法のフラグ>` は、`--merge`・`--squash`・`--rebase` のうち、リポジトリで許可されている方法のもの。
 
 - 指定した PR と、その下の未マージの PR がまとめてマージされる。1 つでもマージできなければ、どれもマージされない。ユーザーが頼んでいない PR が含まれるときは、マージする前に聞く。
 - 引数の数字は、先に Stack の番号として扱われ、その番号の Stack がなければ PR の番号になる（gh-stack v0.3.0 の `gh stack merge --help`）。Stack の番号を渡すと、その Stack の未マージの PR が全部マージされる。
-- マージの方法は、リポジトリで許可されているものを `--merge`・`--squash`・`--rebase` のどれかで指定する。指定しないと前回の方法になる。base ブランチが merge queue を使うときは、指定は無視される。
+- `<方法のフラグ>` を指定しないと、前回の方法になる。base ブランチが merge queue を使うときは、指定は無視される。
 - `gh stack merge` が先に調べるのは、PR が open で draft でないことだけ。まとめてマージされる全部の PR の CI の成功を、自分で確かめてから実行する。
 - まとめてマージされる PR の中で、下のブランチに、その上のブランチに入っていないコミットがあると、マージできない。先に `gh stack rebase` と `gh stack push` を実行する。
 - 実行したあと、まとめてマージされる全部の PR が `MERGED` になったことを `gh pr view <PR 番号> --json state` で確かめる。
