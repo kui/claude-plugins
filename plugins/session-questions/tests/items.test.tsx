@@ -1,30 +1,19 @@
 import { expect, mock, test } from "claude-code/testing";
 import type { TestBody } from "claude-code/testing";
 
-const PANE = {
-  plugin: "session-questions",
-  component: "Pane",
-  requestId: "session-questions",
-  props: {
-    title: "このセッションの質問",
-    isFocused: false,
-    bodyColumns: 40,
-    placement: "dock",
-    scroll: { offset: 0, bodyRows: 20 },
-    view: {},
-  },
-} as const;
-
-const TOOL = "mcp__session-questions__items";
-
-// テストで起こす失敗と、途中で変える session id。
-type Faults = {
-  set?: boolean;
-  delete?: boolean;
-  close?: boolean;
-  sessionId?: string;
-  sessionIdFails?: boolean;
-};
+import {
+  PANE,
+  TOOL,
+  add,
+  errorIn,
+  fakeStore,
+  hookSession,
+  mountBand,
+  savedTitles,
+  start,
+  titles,
+} from "./helpers";
+import type { Faults } from "./helpers";
 
 test("質問を足すとペインに出て、resolve で消える", async ($, on) => {
   on("command.register", () => ({ value: { command: "questions" } }));
@@ -92,15 +81,6 @@ test("セッションを開き直すと、保存した一覧が戻る", async ($
   );
   await ui.unmount();
 });
-
-function mountBand($: Parameters<TestBody>[0]) {
-  return $.ui.mount({
-    plugin: "session-questions",
-    component: "AbovePrompt",
-    surface: "desktop",
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false },
-  } as never);
-}
 
 test("帯のボタンで一覧を広げたり閉じたりでき、ペインは開かない", async ($, on) => {
   const pane = hookSession(on);
@@ -190,90 +170,6 @@ test("帯に広げた一覧にも、投稿に失敗したエラーを出して�
   await ui.press({ key: "clear-error" });
   expect(await errorIn(ui)).toBeUndefined();
 });
-
-// $.store の代わりの Map。実際の $.store と同じく、値は JSON にして持つ。
-function fakeStore(
-  on: Parameters<TestBody>[1],
-  faults: Faults = {},
-): Map<string, string> {
-  const saved = new Map<string, string>();
-  on("store.get", (_, e) => {
-    const json = saved.get(e.key);
-    return { value: json === undefined ? undefined : JSON.parse(json) };
-  });
-  on("store.set", (_, e) => {
-    if (faults.set) return { deny: "disk full" };
-    saved.set(e.key, JSON.stringify(e.value));
-    return { value: undefined };
-  });
-  on("store.delete", (_, e) => {
-    if (faults.delete) return { deny: "disk full" };
-    saved.delete(e.key);
-    return { value: undefined };
-  });
-  return saved;
-}
-
-function savedTitles(saved: Map<string, string>): string[] | undefined {
-  const json = saved.get("items:s1");
-  if (json === undefined) return undefined;
-  return (JSON.parse(json) as { title: string }[]).map((one) => one.title);
-}
-
-async function start($: Parameters<TestBody>[0]): Promise<void> {
-  await $.session.start({ cwd: "/", surface: "desktop", isInteractive: true });
-}
-
-async function add(
-  $: Parameters<TestBody>[0],
-  input: { title: string; choices?: string[] },
-): Promise<string> {
-  const added = await $.tool.call({
-    tool: TOOL,
-    action: "add",
-    ...input,
-  } as never);
-  const id = /id (\w+) で追加/.exec(
-    String((added as { result?: unknown }).result),
-  )?.[1];
-  expect(id).toBeTruthy();
-  return id ?? "";
-}
-
-async function titles(ui: {
-  findAll: (query: {
-    type: "Text";
-    text: RegExp;
-  }) => Promise<readonly { text: string }[]>;
-}): Promise<string[]> {
-  const found = await ui.findAll({ type: "Text", text: /^(質問|やること)：/ });
-  return found.map((one) => one.text);
-}
-
-// ui.open と ui.close の呼び出しを順に記録する。
-function hookSession(
-  on: Parameters<TestBody>[1],
-  faults: Faults = {},
-): string[] {
-  const pane: string[] = [];
-  on("command.register", () => ({ value: { command: "questions" } }));
-  on("tool.register", () => ({ value: { tool: "items" } }));
-  on("ui.open", () => {
-    pane.push("open");
-    return { value: { isPlaced: true } };
-  });
-  on("ui.close", () => {
-    if (faults.close) return { deny: "close failed" };
-    pane.push("close");
-    return { value: undefined };
-  });
-  on("session.start", (_, e) => ({ cwd: e.cwd }));
-  on("session.id", () => {
-    if (faults.sessionIdFails) return { deny: "no session" };
-    return { value: faults.sessionId ?? "s1" };
-  });
-  return pane;
-}
 
 // 投稿を release するまで待たせる。
 function holdSubmit(
@@ -574,15 +470,6 @@ test("投稿待ちの質問が複数あっても、投稿が終わった質問�
   await pressed[2];
   expect(savedTitles(saved)).toEqual(["Q2"]);
 });
-
-async function errorIn(ui: {
-  find: (query: {
-    type: "Text";
-    text: RegExp;
-  }) => Promise<{ text: string } | undefined>;
-}): Promise<string | undefined> {
-  return (await ui.find({ type: "Text", text: /ませんでした/ }))?.text;
-}
 
 test("投稿の前にペインを閉じられなければ、投稿せずに質問を戻す", async ($, on) => {
   const faults: Faults = {};
@@ -952,239 +839,4 @@ test("choices は question に 6 件までしか付けられない", async ($, o
   expect(await deny({ title: "T", kind: "todo", choices: ["a"] })).toBe(
     'choices は kind "question" の項目にだけ付けられます。',
   );
-});
-
-// 保存の失敗を知らせる文。
-const UNSAVED =
-  "一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、前に保存した一覧に戻ります：";
-
-// toast の文を順に記録する。
-function hookToast(on: Parameters<TestBody>[1]): string[] {
-  const toasts: string[] = [];
-  on("ui.toast", (_, e) => {
-    toasts.push(String((e as { text?: unknown }).text));
-    return { value: undefined };
-  });
-  return toasts;
-}
-
-async function call(
-  $: Parameters<TestBody>[0],
-  input: object,
-): Promise<{ result?: unknown; deny?: string }> {
-  return (await $.tool.call({ tool: TOOL, ...input } as never)) as {
-    result?: unknown;
-    deny?: string;
-  };
-}
-
-// 項目が残る書き換えは store.set、最後の 1 件を消す書き換えは store.delete で保存する。
-const SAVES = [
-  { method: "set", others: ["B"] },
-  { method: "delete", others: [] },
-] as const;
-
-test("add は store.set に失敗しても成功し、保存できなかったことを伝える", async ($, on) => {
-  const faults: Faults = {};
-  const pane = hookSession(on, faults);
-  const saved = fakeStore(on, faults);
-  const toasts = hookToast(on);
-  await start($);
-
-  faults.set = true;
-  const added = await call($, { action: "add", title: "A" });
-
-  const result = String(added.result);
-  expect(added.deny).toBeUndefined();
-  expect(result).toMatch(/^id \w+ で追加しました。\n- \[\w+\] \(質問\) A\n/);
-  expect(result.split("\n")[2]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-  expect(toasts).toEqual([result.split("\n")[2]]);
-  // 最後の open は、エラーを見せるために開いたもの。
-  expect(pane).toEqual(["open", "open"]);
-  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-  expect(await titles(ui)).toEqual(["質問：A"]);
-  expect(await errorIn(ui)).toBe(toasts[0]);
-  expect(saved.has("items:s1")).toBe(false);
-
-  faults.set = false;
-  const next = await call($, { action: "add", title: "B" });
-  expect(String(next.result)).not.toContain("保存できません");
-  expect(savedTitles(saved)).toEqual(["A", "B"]);
-});
-
-for (const { method, others } of SAVES) {
-  test(`resolve は store.${method} に失敗しても成功し、保存できなかったことを伝える`, async ($, on) => {
-    const faults: Faults = {};
-    const pane = hookSession(on, faults);
-    const saved = fakeStore(on, faults);
-    const toasts = hookToast(on);
-    await start($);
-    const a = await add($, { title: "A" });
-    for (const title of others) await add($, { title });
-
-    faults[method] = true;
-    pane.length = 0;
-    const resolved = await call($, { action: "resolve", id: a });
-
-    const lines = String(resolved.result).split("\n");
-    expect(resolved.deny).toBeUndefined();
-    expect(lines[0]).toBe(`id ${a} を消しました。`);
-    expect(lines.at(-1)).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-    expect(toasts).toEqual([lines.at(-1)]);
-    // 一覧が空でいったん閉じたペインも、エラーを見せるために開く。
-    expect(pane).toEqual([others.length === 0 ? "close" : "open", "open"]);
-    const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-    expect(await titles(ui)).toEqual(others.map((one) => `質問：${one}`));
-    expect(await errorIn(ui)).toBe(toasts[0]);
-    expect(savedTitles(saved)).toEqual(["A", ...others]);
-  });
-}
-
-const DONE_BUTTONS = [
-  { where: "ペイン", kind: "question", label: "回答済み" },
-  { where: "ペイン", kind: "todo", label: "済んだ" },
-  { where: "帯", kind: "question", label: "回答済み" },
-  { where: "帯", kind: "todo", label: "済んだ" },
-] as const;
-
-for (const button of DONE_BUTTONS) {
-  for (const { method, others } of SAVES) {
-    test(`${button.where}の「${button.label}」ボタンは、store.${method} に失敗したらエラーを出す`, async ($, on) => {
-      const faults: Faults = {};
-      hookSession(on, faults);
-      const saved = fakeStore(on, faults);
-      const toasts = hookToast(on);
-      await start($);
-      const added = await call($, {
-        action: "add",
-        kind: button.kind,
-        title: "A",
-      });
-      const a = /id (\w+) で追加/.exec(String(added.result))?.[1];
-      for (const title of others) await add($, { title });
-
-      let ui;
-      if (button.where === "帯") {
-        ui = await mountBand($);
-        await ui.press({ key: "toggle" });
-      } else {
-        ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-      }
-      expect((await ui.find({ key: `done-${a}` }))?.props["label"]).toBe(
-        button.label,
-      );
-      faults[method] = true;
-      await ui.press({ key: `done-${a}` });
-
-      expect(toasts).toHaveLength(1);
-      expect(toasts[0]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-      expect(await titles(ui)).toEqual(others.map((one) => `質問：${one}`));
-      // 帯は一覧が空になると消えるので、エラーはペインでも確かめる。
-      const pane =
-        button.where === "帯"
-          ? await $.ui.mount({ ...PANE, surface: "desktop" })
-          : ui;
-      expect(await errorIn(pane)).toBe(toasts[0]);
-      expect(savedTitles(saved)).toEqual(["A", ...others]);
-    });
-  }
-}
-
-for (const where of ["ペイン", "帯"] as const) {
-  for (const { method, others } of SAVES) {
-    test(`${where}の回答の選択肢ボタンは、投稿のあとの store.${method} に失敗したらエラーを出す`, async ($, on) => {
-      const faults: Faults = {};
-      hookSession(on, faults);
-      const saved = fakeStore(on, faults);
-      const toasts = hookToast(on);
-      const sent: string[] = [];
-      on("prompt.submit", (_, e) => {
-        sent.push(e.text);
-        return { text: e.text };
-      });
-      await start($);
-      const q = await add($, { title: "Q", choices: ["yes"] });
-      for (const title of others) await add($, { title });
-
-      let ui;
-      if (where === "帯") {
-        ui = await mountBand($);
-        await ui.press({ key: "toggle" });
-      } else {
-        ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-      }
-      faults[method] = true;
-      await ui.press({ key: `choice-${q}-0` });
-
-      expect(sent).toEqual(["「Q」への回答：yes"]);
-      expect(toasts).toHaveLength(1);
-      expect(toasts[0]).toMatch(
-        new RegExp(`^「Q」への回答は投稿しましたが、${UNSAVED}.*disk full`),
-      );
-      expect(await titles(ui)).toEqual(others.map((one) => `質問：${one}`));
-      const pane =
-        where === "帯" ? await $.ui.mount({ ...PANE, surface: "desktop" }) : ui;
-      expect(await errorIn(pane)).toBe(toasts[0]);
-      expect(savedTitles(saved)).toEqual(["Q", ...others]);
-    });
-  }
-}
-
-test("再読み込みで store.set に失敗したら、項目を残してエラーを出す", async ($, on) => {
-  const faults: Faults = {};
-  const pane = hookSession(on, faults);
-  fakeStore(on, faults);
-  const toasts = hookToast(on);
-  await start($);
-  await add($, { title: "A" });
-
-  faults.set = true;
-  pane.length = 0;
-  await start($);
-
-  expect(toasts).toHaveLength(1);
-  expect(toasts[0]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-  expect(pane).toEqual(["open", "open"]);
-  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-  expect(await titles(ui)).toEqual(["質問：A"]);
-  expect(await errorIn(ui)).toBe(toasts[0]);
-});
-
-test("再読み込みで store.delete に失敗したら、空の一覧にエラーを出す", async ($, on) => {
-  const faults: Faults = {};
-  const pane = hookSession(on, faults);
-  fakeStore(on, faults);
-  const toasts = hookToast(on);
-  await start($);
-  const a = await add($, { title: "A" });
-  await call($, { action: "resolve", id: a });
-
-  faults.delete = true;
-  pane.length = 0;
-  await start($);
-
-  expect(toasts).toHaveLength(1);
-  expect(toasts[0]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-  expect(pane).toEqual(["open"]);
-  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-  expect(await errorIn(ui)).toBe(toasts[0]);
-});
-
-test("保存した一覧を戻すときに store.set に失敗したら、戻した一覧にエラーを出す", async ($, on) => {
-  const faults: Faults = { set: true };
-  hookSession(on, faults);
-  const saved = fakeStore(on, faults);
-  saved.set(
-    "items:s1",
-    JSON.stringify([
-      { id: "a1", kind: "todo", title: "T", createdAt: "2026-12-02" },
-    ]),
-  );
-  const toasts = hookToast(on);
-  await start($);
-
-  expect(toasts).toHaveLength(1);
-  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
-  expect(await titles(ui)).toEqual(["やること：T"]);
-  expect(await errorIn(ui)).toBe(toasts[0]);
 });
