@@ -68,6 +68,27 @@ function parseTap(text: string): TestResult[] {
     });
 }
 
+// claude plugin test は、ファイル名の行の下に "(pass) describe > test [1.23ms]" を並べる。
+// 失敗の内容は字下げされるので行頭だけを読む。読み込めないファイルの行には時間が付かない。
+function parseClaudeTest(text: string): TestResult[] {
+  const tests: TestResult[] = [];
+  let file: string | undefined;
+  for (const line of text.split(/\r?\n/)) {
+    const header = /^(\S.*\.test\.tsx?):$/.exec(line)?.[1];
+    if (header) file = header.replaceAll("\\", "/");
+    const m = /^\((pass|fail)\) (.*?)(?: \[\d+\.\d+ms\])?$/.exec(line);
+    if (!m || file === undefined) continue;
+    const [, result, name = ""] = m;
+    tests.push({
+      name,
+      label: `${file} > ${name}`,
+      ok: result === "pass",
+      skipped: false,
+    });
+  }
+  return tests;
+}
+
 // vitest と jest の JSON レポートは同じ形をしている。
 function parseVitest(root: string, report: JsonReport): TestResult[] {
   return report.testResults.flatMap((f) => {
@@ -129,7 +150,7 @@ function lowerPriority(): void {
     os.setPriority(PRIORITY_BELOW_NORMAL);
 }
 
-// json を渡すと、テストの結果を標準出力の TAP ではなく、そのパスの vitest・jest・Playwright の JSON レポートから読む。
+// json を渡すと、テストの結果を標準出力（TAP か claude plugin test）ではなく、そのパスの vitest・jest・Playwright の JSON レポートから読む。
 export async function runTests({
   command,
   root,
@@ -164,7 +185,10 @@ export async function runTests({
   );
   clearTimeout(timer);
   if (timeout) return { timeout, status, tests: [] };
-  if (!jsonFile) return { timeout, status, tests: parseTap(stdout) };
+  if (!jsonFile) {
+    const tests = parseClaudeTest(stdout);
+    return { timeout, status, tests: tests.length ? tests : parseTap(stdout) };
+  }
   try {
     const tests = parseJson(root, fs.readFileSync(jsonFile, "utf8"));
     return { timeout, status, tests };

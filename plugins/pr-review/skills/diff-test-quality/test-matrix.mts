@@ -127,7 +127,7 @@ async function rerunMutants(report: Report): Promise<Matrix> {
   const tests = baseline.tests.filter((t) => t.ok && !t.skipped);
   if (baseline.timeout || baseline.status !== 0 || tests.length === 0)
     fail(
-      "baseline run must pass and print TAP (or write --json); fix that first.",
+      "baseline run must pass and print TAP or claude plugin test output (or write --json); fix that first.",
     );
   const known = new Set(tests.map((t) => t.label));
 

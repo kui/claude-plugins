@@ -43,6 +43,8 @@ node "${CLAUDE_SKILL_DIR}/stryker-diff.mts" --root <worktree> --base <比較の�
 
 `stryker-diff.mts` は、`<base>` との分岐点から変わった行だけを `mutate` に入れて Stryker を実行し、残った書き換え（`Survived`・`NoCoverage`・`Timeout`）を、場所・元のコード（`-`）・書き換え後（`+`）つきで表示する。レポートは `reports/mutation.json` に出る（`--report` で変えられる）。
 
+インデントが変わっただけの行は対象にしない。行の途中や文字列の中でも、続く空白の数（1 個以上どうし）だけが違う行は対象にしないので、確かめるときは `--full <ファイル>` でファイル全体を書き換える。
+
 設定は、worktree の直下にある Stryker の設定ファイルを引き継ぐ。別の設定を使うときは `--config` で渡す。`mutate`・`disableBail`・`incremental`・`reporters`・`jsonReporter`・`thresholds.break` はスクリプトが上書きするので、書かなくてよい。
 
 リポジトリに設定がないか、「0. 準備」の調整が要るときは、テストランナーに合わせて設定を書く。vitest の例：
@@ -132,6 +134,25 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 - 1 件ごとにブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞る。
 - 結果の読み方は、上の workerd の場合と同じ。ただし `beforeAll` の失敗は `error` にならず、その describe の最初のテストが検出したことになる。`test.describe.serial` の中で失敗したときも同じで、後ろのテストは実行されない。実行されなかったテストは、`detectsNothing` と `subsumed` に出ても無駄なテストとは限らない。
 
+### mod のテスト（`claude plugin test`）のとき
+
+Stryker には `claude plugin test` のランナーがない。command ランナーに渡しても、書き換えを切り替える環境変数が mod のコードに届かず、すべて `Survived` になる。上の workerd の場合と同じく、Stryker では書き換えを作るだけにして、`test-matrix.mts` で 1 件ずつ当てる。`test-matrix.mts` は `claude plugin test` の出力をそのまま読むので、`--json` は渡さない。出力の形とここに書いた挙動は、Claude Code 2.1.330 で確かめた。
+
+mod のテストはソースを `import` せずにプラグインごと読み込むので、テストがファイル名を参照していなくても「1. 対象を決める」の対象から外さない。
+
+1. 依存は対象のリポジトリの方法で入れる（bun を使うリポジトリなら `bun install --frozen-lockfile`）。「0. 準備」の `npm ci --ignore-scripts` は使わない。`--ignore-scripts` を付けた npm の導入では `claude` の本体が入らない。そのあと `npm install --no-save @stryker-mutator/core@<版>` で Stryker を入れる（ランナーは要らない）。
+2. 「Playwright のテストで確かめるとき」の 1 の設定を `--config` で渡して、`stryker-diff.mts` を実行する（`--report` は省いてよい）。
+3. `test-matrix.mts` を実行する。テストのコマンドは、対象のリポジトリが固定した版の `claude` を呼ぶもの（`bun run claude` など）にする。
+
+   ```bash
+   node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
+     --report <worktree>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
+     --candidates <「1. 対象を決める」で作ったファイル> \
+     -- "bun run claude plugin test <mod のフォルダ>"
+   ```
+
+結果の読み方は、上の workerd の場合と同じ。処理されなかった Promise の reject など、テストの外の失敗だけになった書き換えも `error` になる。1 件ごとにテストを実行するので、バックグラウンドで実行する。
+
 ## 3. テストの不足を読む
 
 `stryker-diff.mts` の表示を読む。`Killed` を含む全部は `reports/mutation.json` の `files.<file>.mutants[]` にある。差分の範囲の書き換えのうち：
@@ -172,11 +193,11 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" \
   - `error`・`survived`（当て直したときだけ出る）：Stryker では失敗したのに、当て直すとテストを実行できなかったものと、成功したもの。フレークの疑いとして報告に書く。
 - 完全な名前が同じテストは区別できず、1 件にまとまる（vitest のレポートと `--json` の当て直しは同じファイルの中、jest・mocha のレポートと tap の当て直しは全ファイルの中）。候補に同じ名前のテストがあれば、判定から外す。
 - jest のレポートにはスキップしたテストも入り、`detectsNothing` に出る。無駄なテストに数えない。
-- 判定は、Stryker で書き換えたファイルについてだけ正しい。別のファイル（例：content-root）を確かめるテストは、そのファイルの書き換えがなければ「含まれる」「何も検出しない」と誤って出る。候補のテストが確かめるソースのファイルは、`stryker-diff.mts` の `--full <ファイル>`（複数回書ける）に渡して、ファイル全体を書き換える。それができないテストは候補から外す。
+- 判定は、Stryker で書き換えたファイルについてだけ正しい。別のファイル（例：content-root）を確かめるテストは、そのファイルの書き換えがなければ「含まれる」「何も検出しない」と誤って出る。候補のテストが確かめるソースのファイルは、`stryker-diff.mts` の `--full <ファイル>`（複数回書ける）に渡して、ファイル全体を書き換える。テストだけを足した PR のように変更行のあるファイルがないときは、同じファイルを `--` のあとにも書く。それができないテストは候補から外す。
 
 ## 6. 報告と修正
 
 - 指摘には `pr-review:review-by-change` の「指摘の番号と扱いの書き方」の形で番号・扱い・理由を付ける。
   - テストの不足：手順 3・4 の結果。書き換えの場所（`file:line`）、元のコード、書き換え後、足すべきテスト。
   - 無駄なテスト：手順 5 の結果。扱いは原則「直さない（報告のみ）」。
-- テストを足したら、同じ引数で `stryker-diff.mts` を実行し直し、対象の書き換えが `Killed` になったことを確かめてから報告する。`test-matrix.mts` で当てたとき（workerd と Playwright）は、`stryker-diff.mts` の結果は変わらないので、`test-matrix.mts` を実行し直して `killed` を確かめる。
+- テストを足したら、同じ引数で `stryker-diff.mts` を実行し直し、対象の書き換えが `Killed` になったことを確かめてから報告する。`test-matrix.mts` で当てたとき（workerd・Playwright・mod）は、`stryker-diff.mts` の結果は変わらないので、`test-matrix.mts` を実行し直して `killed` を確かめる。
