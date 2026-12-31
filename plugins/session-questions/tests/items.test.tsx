@@ -128,6 +128,17 @@ test("帯のボタンで一覧を広げたり閉じたりでき、ペインは�
   );
   expect(await titles(ui)).toEqual(["質問：Q", "やること：T"]);
   expect((await ui.find({ type: "Markdown" }))?.text).toBe("**本文**");
+  expect(
+    await ui.find({ type: "Text", text: /未回答の質問はありません/ }),
+  ).toBeUndefined();
+  const buttons = await ui.findAll({ type: "Button" });
+  expect(buttons.slice(1).map((one) => [one.props["label"], one.text])).toEqual(
+    [
+      ["yes", "yes"],
+      ["回答済み", "回答済み"],
+      ["済んだ", "済んだ"],
+    ],
+  );
 
   await ui.press({ key: "toggle" });
   expect(await titles(ui)).toEqual([]);
