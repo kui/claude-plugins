@@ -1,29 +1,19 @@
 import { expect, mock, test } from "claude-code/testing";
 import type { TestBody } from "claude-code/testing";
 
-const PANE = {
-  plugin: "session-questions",
-  component: "Pane",
-  requestId: "session-questions",
-  props: {
-    title: "このセッションの質問",
-    isFocused: false,
-    bodyColumns: 40,
-    placement: "dock",
-    scroll: { offset: 0, bodyRows: 20 },
-    view: {},
-  },
-} as const;
-
-const TOOL = "mcp__session-questions__items";
-
-// テストで起こす失敗と、途中で変える session id。
-type Faults = {
-  set?: boolean;
-  delete?: boolean;
-  close?: boolean;
-  sessionId?: string;
-};
+import {
+  PANE,
+  TOOL,
+  add,
+  errorIn,
+  fakeStore,
+  hookSession,
+  mountBand,
+  savedTitles,
+  start,
+  titles,
+} from "./helpers";
+import type { Faults } from "./helpers";
 
 test("質問を足すとペインに出て、resolve で消える", async ($, on) => {
   on("command.register", () => ({ value: { command: "questions" } }));
@@ -91,15 +81,6 @@ test("セッションを開き直すと、保存した一覧が戻る", async ($
   );
   await ui.unmount();
 });
-
-function mountBand($: Parameters<TestBody>[0]) {
-  return $.ui.mount({
-    plugin: "session-questions",
-    component: "AbovePrompt",
-    surface: "desktop",
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false },
-  } as never);
-}
 
 test("帯のボタンで一覧を広げたり閉じたりでき、ペインは開かない", async ($, on) => {
   const pane = hookSession(on);
@@ -189,87 +170,6 @@ test("帯に広げた一覧にも、投稿に失敗したエラーを出して�
   await ui.press({ key: "clear-error" });
   expect(await errorIn(ui)).toBeUndefined();
 });
-
-// $.store の代わりの Map。実際の $.store と同じく、値は JSON にして持つ。
-function fakeStore(
-  on: Parameters<TestBody>[1],
-  faults: Faults = {},
-): Map<string, string> {
-  const saved = new Map<string, string>();
-  on("store.get", (_, e) => {
-    const json = saved.get(e.key);
-    return { value: json === undefined ? undefined : JSON.parse(json) };
-  });
-  on("store.set", (_, e) => {
-    if (faults.set) return { deny: "disk full" };
-    saved.set(e.key, JSON.stringify(e.value));
-    return { value: undefined };
-  });
-  on("store.delete", (_, e) => {
-    if (faults.delete) return { deny: "disk full" };
-    saved.delete(e.key);
-    return { value: undefined };
-  });
-  return saved;
-}
-
-function savedTitles(saved: Map<string, string>): string[] | undefined {
-  const json = saved.get("items:s1");
-  if (json === undefined) return undefined;
-  return (JSON.parse(json) as { title: string }[]).map((one) => one.title);
-}
-
-async function start($: Parameters<TestBody>[0]): Promise<void> {
-  await $.session.start({ cwd: "/", surface: "desktop", isInteractive: true });
-}
-
-async function add(
-  $: Parameters<TestBody>[0],
-  input: { title: string; choices?: string[] },
-): Promise<string> {
-  const added = await $.tool.call({
-    tool: TOOL,
-    action: "add",
-    ...input,
-  } as never);
-  const id = /id (\w+) で追加/.exec(
-    String((added as { result?: unknown }).result),
-  )?.[1];
-  expect(id).toBeTruthy();
-  return id ?? "";
-}
-
-async function titles(ui: {
-  findAll: (query: {
-    type: "Text";
-    text: RegExp;
-  }) => Promise<readonly { text: string }[]>;
-}): Promise<string[]> {
-  const found = await ui.findAll({ type: "Text", text: /^(質問|やること)：/ });
-  return found.map((one) => one.text);
-}
-
-// ui.open と ui.close の呼び出しを順に記録する。
-function hookSession(
-  on: Parameters<TestBody>[1],
-  faults: Faults = {},
-): string[] {
-  const pane: string[] = [];
-  on("command.register", () => ({ value: { command: "questions" } }));
-  on("tool.register", () => ({ value: { tool: "items" } }));
-  on("ui.open", () => {
-    pane.push("open");
-    return { value: { isPlaced: true } };
-  });
-  on("ui.close", () => {
-    if (faults.close) return { deny: "close failed" };
-    pane.push("close");
-    return { value: undefined };
-  });
-  on("session.start", (_, e) => ({ cwd: e.cwd }));
-  on("session.id", () => ({ value: faults.sessionId ?? "s1" }));
-  return pane;
-}
 
 // 投稿を release するまで待たせる。
 function holdSubmit(
@@ -369,23 +269,18 @@ test("並行して足しても、$.store に古い一覧が残らない", async 
   expect(savedTitles(saved)).toEqual(["A", "B"]);
 });
 
-test("保存に失敗しても、次の書き換えは保存される", async ($, on) => {
-  hookSession(on);
-  const saved = new Map<string, string>();
-  let fail = true;
-  on("store.get", () => ({ value: undefined }));
-  on("store.set", (_, e) => {
-    if (fail) throw new Error("disk full");
-    saved.set(e.key, JSON.stringify(e.value));
-    return { value: undefined };
-  });
+test("書き換えが例外で終わっても、次の書き換えは保存される", async ($, on) => {
+  const faults: Faults = {};
+  hookSession(on, faults);
+  const saved = fakeStore(on);
   await start($);
 
+  faults.sessionIdFails = true;
   await expect(add($, { title: "A" })).rejects.toThrow();
-  fail = false;
+  faults.sessionIdFails = false;
   await add($, { title: "B" });
 
-  expect(savedTitles(saved)).toEqual(["A", "B"]);
+  expect(savedTitles(saved)).toEqual(["B"]);
 });
 
 test("list は項目を 1 行ずつ返し、投稿を待つ質問は出さない", async ($, on) => {
@@ -575,15 +470,6 @@ test("投稿待ちの質問が複数あっても、投稿が終わった質問�
   await pressed[2];
   expect(savedTitles(saved)).toEqual(["Q2"]);
 });
-
-async function errorIn(ui: {
-  find: (query: {
-    type: "Text";
-    text: RegExp;
-  }) => Promise<{ text: string } | undefined>;
-}): Promise<string | undefined> {
-  return (await ui.find({ type: "Text", text: /ませんでした/ }))?.text;
-}
 
 test("投稿の前にペインを閉じられなければ、投稿せずに質問を戻す", async ($, on) => {
   const faults: Faults = {};
