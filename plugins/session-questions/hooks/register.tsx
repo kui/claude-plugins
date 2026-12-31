@@ -89,7 +89,7 @@ function write(
       else await $.store.set(key, list.map(withoutSending));
     } catch (error) {
       // 次に保存できれば一覧全体が書かれるので、その後もこの文が誤りにならない書き方にする。
-      const unsaved = `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、前に保存した一覧に戻ります：${reasonOf(error)}`;
+      const unsaved = `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、保存できていない追加や削除は取り消されます：${reasonOf(error)}`;
       return { list, unsaved };
     }
     return { list };
@@ -164,12 +164,18 @@ async function answer(
   }
 
   if (failure === undefined) {
-    // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
-    const { unsaved } = await write($, (list) =>
-      list.filter((x) => x.id !== one.id),
-    );
-    if (unsaved !== undefined) {
-      await report($, `「${one.title}」への回答は投稿しましたが、${unsaved}`);
+    let problem: string | undefined;
+    try {
+      // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
+      const written = await write($, (list) =>
+        list.filter((x) => x.id !== one.id),
+      );
+      problem = written.unsaved;
+    } catch (error) {
+      problem = `一覧を更新できませんでした：${reasonOf(error)}`;
+    }
+    if (problem !== undefined) {
+      await report($, `「${one.title}」への回答は投稿しましたが、${problem}`);
       return;
     }
     await update($, lastError, () => null);

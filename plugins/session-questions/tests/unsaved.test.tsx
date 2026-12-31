@@ -17,7 +17,7 @@ import type { Faults } from "./helpers";
 
 // 保存の失敗を知らせる文。
 const UNSAVED =
-  "一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、前に保存した一覧に戻ります：";
+  "一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、保存できていない追加や削除は取り消されます：";
 
 // 項目が残る書き換えは store.set、最後の 1 件を消す書き換えは store.delete で保存する。
 const SAVES = [
@@ -226,5 +226,27 @@ test("保存した一覧を戻すときに store.set に失敗したら、戻し
   expect(toasts).toHaveLength(1);
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await titles(ui)).toEqual(["やること：T"]);
+  expect(await errorIn(ui)).toBe(toasts[0]);
+});
+
+test("投稿のあとの書き換えが例外で終わったら、エラーを出す", async ($, on) => {
+  const faults: Faults = {};
+  hookSession(on, faults);
+  fakeStore(on);
+  const toasts = hookToast(on);
+  on("prompt.submit", (_, e) => {
+    faults.sessionIdFails = true;
+    return { text: e.text };
+  });
+  await start($);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: `choice-${q}-0` });
+
+  expect(toasts).toHaveLength(1);
+  expect(toasts[0]).toMatch(
+    /^「Q」への回答は投稿しましたが、一覧を更新できませんでした：.*no session/,
+  );
   expect(await errorIn(ui)).toBe(toasts[0]);
 });
