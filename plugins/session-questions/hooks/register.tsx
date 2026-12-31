@@ -1,5 +1,10 @@
 import { atom, read, update } from "claude-code";
-import type { EngineInterface, Register } from "claude-code";
+import type {
+  Elements,
+  EngineInterface,
+  Register,
+  RenderSurface,
+} from "claude-code";
 
 import type { Item, ItemKind } from "../types";
 
@@ -12,10 +17,15 @@ const items = atom({ plugin: "session-questions", key: "items" } as const, [], {
 });
 
 // 回答の投稿に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が投稿されるか
-// ユーザーが消すまでペインに残す。
+// ユーザーが消すまで一覧に残す。
 const lastError = atom(
   { plugin: "session-questions", key: "lastError" } as const,
   null,
+);
+
+const bandExpanded = atom(
+  { plugin: "session-questions", key: "bandExpanded" } as const,
+  false,
 );
 
 // items を書いたセッションの id。空にした一覧と未使用の $.state を見分け、id が変わったあとの取り違えも防ぐ。
@@ -69,6 +79,7 @@ function write(
     const list = await update($, items, (list) => fn([...list]));
     await update($, owner, () => sessionId);
     const key = storeKey(sessionId);
+    if (list.length === 0) await update($, bandExpanded, () => false);
     if (list.length === 0) await $.store.delete(key);
     else await $.store.set(key, list.map(withoutSending));
     return list;
@@ -154,6 +165,65 @@ async function answer(
     list.map((x) => (x.id === one.id ? withoutSending(x) : x)),
   );
   await report($, `「${one.title}」への回答を投稿できませんでした：${failure}`);
+}
+
+function listView(
+  $: EngineInterface,
+  {
+    Box,
+    Text,
+    Button,
+    Markdown,
+  }: Pick<Elements[RenderSurface], "Box" | "Text" | "Button" | "Markdown">,
+  list: readonly Item[],
+  error: string | null,
+) {
+  return (
+    <Box flexDirection="column" gap={1}>
+      {error !== null && (
+        <Box flexDirection="column">
+          <Text color="red">{error}</Text>
+          <Button
+            key="clear-error"
+            label="エラーを消す"
+            onPress={() => update($, lastError, () => null)}
+          >
+            エラーを消す
+          </Button>
+        </Box>
+      )}
+      {list.length === 0 && <Text dimColor>未回答の質問はありません。</Text>}
+      {list.map((one) => (
+        <Box key={one.id} flexDirection="column">
+          <Box backgroundColor={HEADING_BACKGROUND} paddingX={1}>
+            <Text bold>
+              {KIND_LABEL[one.kind]}：{one.title}
+            </Text>
+          </Box>
+          {one.body && <Markdown key={`body-${one.id}`} text={one.body} />}
+          <Box gap={1} flexWrap="wrap">
+            {one.kind === "question" &&
+              one.choices?.map((choice, i) => (
+                <Button
+                  key={`choice-${one.id}-${i}`}
+                  label={choice}
+                  onPress={() => answer($, one, choice)}
+                >
+                  {choice}
+                </Button>
+              ))}
+            <Button
+              key={`done-${one.id}`}
+              label={one.kind === "todo" ? "済んだ" : "回答済み"}
+              onPress={() => remove($, one.id)}
+            >
+              {one.kind === "todo" ? "済んだ" : "回答済み"}
+            </Button>
+          </Box>
+        </Box>
+      ))}
+    </Box>
+  );
 }
 
 export const register: Register = (on) => {
@@ -244,7 +314,12 @@ export const register: Register = (on) => {
     };
 
     if (input.action === "add") {
-      if (!input.title) return { deny: "add には title が要ります。" };
+      if (typeof input.title !== "string" || !input.title) {
+        return { deny: "add には文字列の title が要ります。" };
+      }
+      if (input.body !== undefined && typeof input.body !== "string") {
+        return { deny: "body は文字列にしてください。" };
+      }
       const choices = input.choices ?? [];
       if (
         !Array.isArray(choices) ||
@@ -294,74 +369,31 @@ export const register: Register = (on) => {
     const list = shown(await read($, items));
     if (e.props.hasSurvey || list.length === 0) return next(e);
 
-    const { Box, Button, Text } = $.ui.resolve(e);
+    const ui = $.ui.resolve(e);
+    const { Box, Button, Text } = ui;
     const questions = list.filter((one) => one.kind === "question").length;
     const todos = list.length - questions;
+    const isExpanded = await read($, bandExpanded);
 
     return (
-      <Box>
-        <Text dimColor>
-          返事待ち {questions} 件・やること {todos} 件{" "}
-        </Text>
-        <Button
-          key="open"
-          label="ペインを開く"
-          onPress={() => $.ui.open({ id: PANE, title: TITLE, focus: true })}
-        />
+      <Box flexDirection="column" gap={1}>
+        <Box>
+          <Text dimColor>
+            返事待ち {questions} 件・やること {todos} 件{" "}
+          </Text>
+          <Button
+            key="toggle"
+            label={isExpanded ? "一覧を閉じる" : "一覧を表示"}
+            onPress={() => update($, bandExpanded, (expanded) => !expanded)}
+          />
+        </Box>
+        {isExpanded && listView($, ui, list, await read($, lastError))}
       </Box>
     );
   });
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
-    const { Box, Text, Button, Markdown } = $.ui.resolve(e);
     const list = shown(await read($, items));
-    const error: string | null = await read($, lastError);
-
-    return (
-      <Box flexDirection="column" gap={1}>
-        {error !== null && (
-          <Box flexDirection="column">
-            <Text color="red">{error}</Text>
-            <Button
-              key="clear-error"
-              label="エラーを消す"
-              onPress={() => update($, lastError, () => null)}
-            >
-              エラーを消す
-            </Button>
-          </Box>
-        )}
-        {list.length === 0 && <Text dimColor>未回答の質問はありません。</Text>}
-        {list.map((one) => (
-          <Box key={one.id} flexDirection="column">
-            <Box backgroundColor={HEADING_BACKGROUND} paddingX={1}>
-              <Text bold>
-                {KIND_LABEL[one.kind]}：{one.title}
-              </Text>
-            </Box>
-            {one.body && <Markdown key={`body-${one.id}`} text={one.body} />}
-            <Box gap={1} flexWrap="wrap">
-              {one.kind === "question" &&
-                one.choices?.map((choice, i) => (
-                  <Button
-                    key={`choice-${one.id}-${i}`}
-                    label={choice}
-                    onPress={() => answer($, one, choice)}
-                  >
-                    {choice}
-                  </Button>
-                ))}
-              <Button
-                key={`done-${one.id}`}
-                label={one.kind === "todo" ? "済んだ" : "回答済み"}
-                onPress={() => remove($, one.id)}
-              >
-                {one.kind === "todo" ? "済んだ" : "回答済み"}
-              </Button>
-            </Box>
-          </Box>
-        ))}
-      </Box>
-    );
+    return listView($, $.ui.resolve(e), list, await read($, lastError));
   });
 };

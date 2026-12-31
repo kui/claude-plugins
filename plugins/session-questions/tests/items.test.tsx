@@ -92,38 +92,102 @@ test("セッションを開き直すと、保存した一覧が戻る", async ($
   await ui.unmount();
 });
 
-test("プロンプトの上の帯のボタンでペインを開く", async ($, on) => {
-  const opened: string[] = [];
-  on("command.register", () => ({ value: { command: "questions" } }));
-  on("tool.register", () => ({ value: { tool: "items" } }));
-  on("ui.open", (_, e) => {
-    opened.push((e as { id: string }).id);
-    return { value: { isPlaced: true } };
-  });
-  on("session.start", (_, e) => ({ cwd: e.cwd }));
-  on("session.id", () => ({ value: "s1" }));
-  on("store.get", () => ({
-    value: [
-      { id: "a1", kind: "question", title: "Q", createdAt: "2026-12-02" },
-    ],
-  }));
-  on("store.set", () => ({ value: undefined }));
-
-  await $.session.start({ cwd: "/", surface: "desktop", isInteractive: true });
-  opened.length = 0;
-
-  const ui = await $.ui.mount({
+function mountBand($: Parameters<TestBody>[0]) {
+  return $.ui.mount({
     plugin: "session-questions",
     component: "AbovePrompt",
     surface: "desktop",
     props: { hasSurvey: false, isCollapsed: false, isWorking: false },
   } as never);
+}
+
+test("帯のボタンで一覧を広げたり閉じたりでき、ペインは開かない", async ($, on) => {
+  const pane = hookSession(on);
+  fakeStore(on);
+  await start($);
+  await add($, { title: "Q", choices: ["yes"] });
+  await $.tool.call({
+    tool: TOOL,
+    action: "add",
+    kind: "todo",
+    title: "T",
+    body: "**本文**",
+  } as never);
+  pane.length = 0;
+
+  const ui = await mountBand($);
   expect((await ui.find({ type: "Text", text: /返事待ち/ }))?.text).toBe(
-    "返事待ち 1 件・やること 0 件 ",
+    "返事待ち 1 件・やること 1 件 ",
   );
-  await ui.press({ key: "open" });
-  expect(opened).toEqual(["session-questions"]);
-  await ui.unmount();
+  expect((await ui.find({ key: "toggle" }))?.props["label"]).toBe("一覧を表示");
+  expect(await titles(ui)).toEqual([]);
+
+  await ui.press({ key: "toggle" });
+  expect((await ui.find({ key: "toggle" }))?.props["label"]).toBe(
+    "一覧を閉じる",
+  );
+  expect(await titles(ui)).toEqual(["質問：Q", "やること：T"]);
+  expect((await ui.find({ type: "Markdown" }))?.text).toBe("**本文**");
+  expect(
+    await ui.find({ type: "Text", text: /未回答の質問はありません/ }),
+  ).toBeUndefined();
+  const buttons = await ui.findAll({ type: "Button" });
+  expect(buttons.slice(1).map((one) => [one.props["label"], one.text])).toEqual(
+    [
+      ["yes", "yes"],
+      ["回答済み", "回答済み"],
+      ["済んだ", "済んだ"],
+    ],
+  );
+
+  await ui.press({ key: "toggle" });
+  expect(await titles(ui)).toEqual([]);
+  expect(pane).toEqual([]);
+});
+
+test("帯に広げた一覧から回答でき、残りの項目は開いたまま表示する", async ($, on) => {
+  hookSession(on);
+  fakeStore(on);
+  const sent: string[] = [];
+  on("prompt.submit", (_, e) => {
+    sent.push(e.text);
+    return { text: e.text };
+  });
+  await start($);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+  const r = await add($, { title: "R" });
+
+  const ui = await mountBand($);
+  await ui.press({ key: "toggle" });
+  await ui.press({ key: `choice-${q}-0` });
+  expect(sent).toEqual(["「Q」への回答：yes"]);
+  expect(await titles(ui)).toEqual(["質問：R"]);
+
+  await ui.press({ key: `done-${r}` });
+  // 一覧が空になったあとに足した項目は、閉じた帯から始まる。
+  await add($, { title: "S" });
+  expect((await ui.find({ key: "toggle" }))?.props["label"]).toBe("一覧を表示");
+  expect(await titles(ui)).toEqual([]);
+});
+
+test("帯に広げた一覧にも、投稿に失敗したエラーを出して消せる", async ($, on) => {
+  hookSession(on);
+  fakeStore(on);
+  on("prompt.submit", () => ({ drop: "stopped" }));
+  on("ui.toast", () => ({ value: undefined }));
+  await start($);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+
+  const ui = await mountBand($);
+  await ui.press({ key: "toggle" });
+  await ui.press({ key: `choice-${q}-0` });
+  expect(await titles(ui)).toEqual(["質問：Q"]);
+  expect(await errorIn(ui)).toBe(
+    "「Q」への回答を投稿できませんでした：stopped",
+  );
+
+  await ui.press({ key: "clear-error" });
+  expect(await errorIn(ui)).toBeUndefined();
 });
 
 // $.store の代わりの Map。実際の $.store と同じく、値は JSON にして持つ。
@@ -809,6 +873,26 @@ test("残したエラーは、次の回答が投稿されるか「エラーを�
   fail = false;
   await press(`choice-${id}-1`);
   expect(await errorText()).toBeUndefined();
+});
+
+test("title と body が文字列でなければ断り、項目を足さない", async ($, on) => {
+  hookSession(on);
+  const saved = fakeStore(on);
+  await start($);
+  const deny = async (input: object) =>
+    (
+      (await $.tool.call({ tool: TOOL, action: "add", ...input } as never)) as {
+        deny?: string;
+      }
+    ).deny;
+
+  for (const title of [undefined, "", 5]) {
+    expect(await deny({ title })).toBe("add には文字列の title が要ります。");
+  }
+  expect(await deny({ title: "Q", body: 5 })).toBe(
+    "body は文字列にしてください。",
+  );
+  expect(saved.size).toBe(0);
 });
 
 test("choices が空でない文字列の配列でなければ断る", async ($, on) => {
