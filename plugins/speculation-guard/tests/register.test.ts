@@ -50,6 +50,15 @@ test("一度止めたあとの応答は止めない", async ($, on) => {
   expect(result.block).toBeUndefined();
 });
 
+test("下のフックが止めたときは、その理由を上書きしない", async ($, on) => {
+  on("classic.Stop", () => ({ block: "別の理由" }));
+  const result = await $.classic.Stop({
+    stop_hook_active: false,
+    last_assistant_message: "設定は反映されているはずです。",
+  });
+  expect(result.block).toBe("別の理由");
+});
+
 test("コード・引用・かぎ括弧の中の語では止めない", async ($, on) => {
   // プラグインの下で答える settings のフックは何も返さない。
   on("classic.Stop", () => ({}));
@@ -59,6 +68,7 @@ test("コード・引用・かぎ括弧の中の語では止めない", async ($
       "> 設定は反映されているはずです。",
       "",
       "`/reload-plugins` を実行して反映を確かめました。「未確認」と書いた所はありません。",
+      "検索した語は `と思われます` です。",
       "",
       "```",
       "可能性があります",
