@@ -1,9 +1,11 @@
 ---
 name: diff-test-quality
-description: PR の差分に対するテストの質を、ミューテーションテスト（Stryker）で確かめる。差分で変わった分岐を壊してもテストが成功するもの（テストの不足）と、何も検出しないテスト・ほかのテストに含まれるテスト（無駄なテスト）を、決定論的な手順で一覧にする。「差分のテストの質」「テストカバレッジを確かめて」「無駄なテスト」「ミューテーションテスト」のときに使う。
+description: PR の差分に対するテストの質を、ミューテーションテスト（Stryker）で確かめる。対象は JavaScript・TypeScript のコードだけ。差分で変わった分岐を壊してもテストが成功するもの（テストの不足）と、何も検出しないテスト・ほかのテストに含まれるテスト（無駄なテスト）を、決定論的な手順で一覧にする。「差分のテストの質」「テストカバレッジを確かめて」「無駄なテスト」「ミューテーションテスト」のときに使う。
 ---
 
 # 差分のテストの質
+
+対象は JavaScript・TypeScript のコードだけ。ほかの言語のコードにはこのスキルを使わず、使わなかったことと理由を報告に書く。
 
 行カバレッジは「通ったか」しか分からない。この手順では、差分で変わったコードを機械的に壊し、テストが失敗するかで「守られているか」を確かめる。そのうえで、テスト単位の「書き換え × テスト」の表から、無駄なテストを判定する。
 
@@ -115,7 +117,7 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
    }
    ```
 
-2. 環境変数 `PLAYWRIGHT_JSON_OUTPUT_FILE` と `--json` に同じパスを渡して、`test-matrix.mts` を実行する。Playwright 1.43 以前にはこの環境変数がないので、代わりに `PLAYWRIGHT_JSON_OUTPUT_NAME` を使う。
+2. 環境変数 `PLAYWRIGHT_JSON_OUTPUT_FILE` と `--json` に同じパスを渡して、`test-matrix.mts` を実行する。Playwright 1.43 以前にはこの環境変数がないので、代わりに `PLAYWRIGHT_JSON_OUTPUT_NAME` を使う。Windows で `channel: "chromium"` かヘッドあり（拡張機能のテストなど）なら、下のコマンドの `npx playwright test` に `--workers=25%`（論理コア数の 1/4）を足す。`test-matrix.mts` はテストの優先度を下げて実行するが、この場合は Chromium がレンダラーの優先度を Normal に戻すので、それだけでは CPU の使用率が 9 割前後のままになる。`--workers=25%` を付けると、所要時間は延びる（CPU を使うテストで計って約 1.6 倍）。
 
    ```bash
    PLAYWRIGHT_JSON_OUTPUT_FILE=pw.json node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
