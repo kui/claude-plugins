@@ -126,7 +126,8 @@ function findConfig(): string {
 for (const file of opts.full)
   if (!fs.existsSync(path.join(root, file))) fail(`${file} does not exist.`);
 const ranges = changedRanges();
-if (ranges.length === 0) fail(`no changed lines in ${paths.join(" ")}`);
+if (ranges.length === 0 && opts.full.length === 0)
+  fail(`no changed lines in ${paths.join(" ")}`);
 for (const r of ranges) console.log(`mutate ${r.file}:${r.start}-${r.end}`);
 for (const file of opts.full) console.log(`mutate ${file}`);
 
