@@ -16,7 +16,7 @@ const items = atom({ plugin: "session-questions", key: "items" } as const, [], {
   shape: "items-1",
 });
 
-// 回答の投稿に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が投稿されるか
+// 回答の投稿や一覧の保存に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が投稿されるか
 // ユーザーが消すまで一覧に残す。
 const lastError = atom(
   { plugin: "session-questions", key: "lastError" } as const,
@@ -60,6 +60,10 @@ function describe(list: readonly Item[]): string {
     .join("\n");
 }
 
+function withFailure(result: string, reason: string | undefined): string {
+  return reason === undefined ? result : `${result}\n${unsaved(reason)}`;
+}
+
 function withoutSending(one: Item): Item {
   const copy = { ...one };
   delete copy.sending;
@@ -69,20 +73,27 @@ function withoutSending(one: Item): Item {
 // $.store への書き込みが追い越し合うと古い一覧が残るので、書き換えは 1 件ずつ行う。
 let writing: Promise<unknown> = Promise.resolve();
 
+type Written = { list: Item[]; failure?: string };
+
 // $.store には投稿を待っている項目も残し、待つ間にアプリが終了しても戻るようにする。
+// 保存に失敗しても $.state は書き換わっているので、例外にせず理由を返す。
 function write(
   $: EngineInterface,
   fn: (list: Item[]) => Item[],
-): Promise<Item[]> {
+): Promise<Written> {
   const written = writing.then(async () => {
     const sessionId = await $.session.id();
     const list = await update($, items, (list) => fn([...list]));
     await update($, owner, () => sessionId);
     const key = storeKey(sessionId);
     if (list.length === 0) await update($, bandExpanded, () => false);
-    if (list.length === 0) await $.store.delete(key);
-    else await $.store.set(key, list.map(withoutSending));
-    return list;
+    try {
+      if (list.length === 0) await $.store.delete(key);
+      else await $.store.set(key, list.map(withoutSending));
+    } catch (error) {
+      return { list, failure: reasonOf(error) };
+    }
+    return { list };
   });
   writing = written.catch(() => {});
   return written;
@@ -94,13 +105,21 @@ async function showPane($: EngineInterface, list: Item[]): Promise<void> {
   else void $.ui.open({ id: PANE, title: TITLE });
 }
 
+// 次に保存できれば一覧全体が書かれるので、その後もこの文が誤りにならない書き方にする。
+function unsaved(reason: string): string {
+  return `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、前に保存した一覧に戻ります：${reason}`;
+}
+
 async function save(
   $: EngineInterface,
   fn: (list: Item[]) => Item[],
-): Promise<Item[]> {
-  const list = await write($, fn);
-  await showPane($, list);
-  return list;
+): Promise<Written> {
+  const written = await write($, fn);
+  await showPane($, written.list);
+  if (written.failure !== undefined) {
+    await report($, unsaved(written.failure));
+  }
+  return written;
 }
 
 async function report($: EngineInterface, message: string): Promise<void> {
@@ -113,7 +132,7 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function remove($: EngineInterface, id: string): Promise<Item[]> {
+function remove($: EngineInterface, id: string): Promise<Written> {
   return save($, (list) => list.filter((one) => one.id !== id));
 }
 
@@ -147,13 +166,14 @@ async function answer(
   }
 
   if (failure === undefined) {
-    try {
-      // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
-      await write($, (list) => list.filter((x) => x.id !== one.id));
-    } catch (error) {
+    // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
+    const written = await write($, (list) =>
+      list.filter((x) => x.id !== one.id),
+    );
+    if (written.failure !== undefined) {
       await report(
         $,
-        `「${one.title}」への回答は投稿しましたが、一覧を保存できませんでした：${reasonOf(error)}`,
+        `「${one.title}」への回答は投稿しましたが、${unsaved(written.failure)}`,
       );
       return;
     }
@@ -285,9 +305,10 @@ export const register: Register = (on) => {
     // このセッションが書いた $.state は、保存に失敗していても $.store より新しい。
     const sessionId = await $.session.id();
     if ((await read($, owner)) === sessionId) {
-      const list = await write($, (list) => list);
+      const { list, failure } = await write($, (list) => list);
       // /questions やエラーの表示で開いているペインは、一覧が空でも閉じない。
       if (shown(list).length > 0) await showPane($, list);
+      if (failure !== undefined) await report($, unsaved(failure));
     } else {
       const stored = await $.store.get(storeKey(sessionId));
       if (Array.isArray(stored) && stored.length > 0) {
@@ -343,8 +364,13 @@ export const register: Register = (on) => {
         ...(choices.length > 0 ? { choices: choices as string[] } : {}),
         createdAt: new Date().toISOString(),
       };
-      const list = await save($, (list) => [...list, item]);
-      return { result: `id ${item.id} で追加しました。\n${describe(list)}` };
+      const { list, failure } = await save($, (list) => [...list, item]);
+      return {
+        result: withFailure(
+          `id ${item.id} で追加しました。\n${describe(list)}`,
+          failure,
+        ),
+      };
     }
 
     if (input.action === "resolve") {
@@ -354,8 +380,13 @@ export const register: Register = (on) => {
           deny: `id ${input.id} の項目はありません。\n${describe(current)}`,
         };
       }
-      const list = await remove($, input.id ?? "");
-      return { result: `id ${input.id} を消しました。\n${describe(list)}` };
+      const { list, failure } = await remove($, input.id ?? "");
+      return {
+        result: withFailure(
+          `id ${input.id} を消しました。\n${describe(list)}`,
+          failure,
+        ),
+      };
     }
 
     if (input.action === "list") {
