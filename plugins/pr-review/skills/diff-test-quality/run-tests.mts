@@ -1,5 +1,6 @@
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 export type TestResult = {
@@ -120,6 +121,14 @@ function killTree(child: ChildProcess): void {
   else process.kill(-child.pid, "SIGKILL");
 }
 
+// 書き換えのテストは長く続くので、PC の操作を優先させる。子プロセスは引き継ぐが、Chromium は一部を自分で戻す。
+// 下げるだけにする。すでに低いときに BelowNormal にすると、Linux では権限のエラーになる。
+function lowerPriority(): void {
+  const { PRIORITY_BELOW_NORMAL } = os.constants.priority;
+  if (os.getPriority() < PRIORITY_BELOW_NORMAL)
+    os.setPriority(PRIORITY_BELOW_NORMAL);
+}
+
 // json を渡すと、テストの結果を標準出力の TAP ではなく、そのパスの vitest・jest・Playwright の JSON レポートから読む。
 export async function runTests({
   command,
@@ -134,6 +143,7 @@ export async function runTests({
 }): Promise<TestRun> {
   const jsonFile = json && path.resolve(root, json);
   if (jsonFile) fs.rmSync(jsonFile, { force: true });
+  lowerPriority();
   const child = spawn(command, {
     cwd: root,
     shell: true,
