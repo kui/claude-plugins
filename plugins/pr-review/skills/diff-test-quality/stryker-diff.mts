@@ -83,9 +83,9 @@ function addedLines(
   old: string,
   current: string,
 ): [start: number, count: number][] {
-  // -b は行頭の空白が 0 文字と 1 文字以上の行を別とみなすので、全部の行頭に 1 文字足して比べる。
+  // -b は行頭の空白が 0 文字と 1 文字以上の行を別とみなすので、空でない行の頭に 1 文字足して比べる。
   for (const [name, text] of Object.entries({ old, current }))
-    fs.writeFileSync(path.join(dir, name), text.replace(/(^|\n)(?!$)/g, "$1 "));
+    fs.writeFileSync(path.join(dir, name), text.replace(/^(?!$)/gm, " "));
   const { status, stdout, stderr } = spawnSync(
     "git",
     [
