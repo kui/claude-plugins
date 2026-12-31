@@ -18,7 +18,7 @@ const lastError = atom(
   null,
 );
 
-// items を書いたセッションの id。session id は /clear などで実行中に変わる。
+// items を書いたセッションの id。空にした一覧と未使用の $.state を見分け、id が変わったあとの取り違えも防ぐ。
 const owner = atom(
   { plugin: "session-questions", key: "owner" } as const,
   null,
@@ -215,7 +215,9 @@ export const register: Register = (on) => {
     // このセッションが書いた $.state は、保存に失敗していても $.store より新しい。
     const sessionId = await $.session.id();
     if ((await read($, owner)) === sessionId) {
-      await save($, (list) => list);
+      const list = await write($, (list) => list);
+      // /questions やエラーの表示で開いているペインは、一覧が空でも閉じない。
+      if (shown(list).length > 0) await showPane($, list);
     } else {
       const stored = await $.store.get(storeKey(sessionId));
       if (Array.isArray(stored) && stored.length > 0) {

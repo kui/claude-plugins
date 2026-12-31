@@ -260,6 +260,7 @@ test("$.store には項目の内容をそのまま保存する", async ($, on) =
   const todo = await added({ kind: "todo", title: "T", body: "本文" });
   const asked = await added({ title: "Q", choices: ["a", "b"] });
   const plain = await added({ title: "P", choices: [] });
+  const odd = await added({ kind: "memo", title: "K", body: "" });
 
   const createdAt = expect.any(String);
   expect(JSON.parse(saved.get("items:s1") ?? "null")).toEqual([
@@ -272,6 +273,7 @@ test("$.store には項目の内容をそのまま保存する", async ($, on) =
       createdAt,
     },
     { id: plain, kind: "question", title: "P", createdAt },
+    { id: odd, kind: "question", title: "K", createdAt },
   ]);
 });
 
@@ -425,7 +427,7 @@ test("待つ間に resolve した質問は、投稿に失敗しても戻らな�
 });
 
 test("投稿を待つ間に再読み込みしても、質問は表示に戻らない", async ($, on) => {
-  hookSession(on);
+  const pane = hookSession(on);
   const saved = fakeStore(on);
   const clock = mock.clock(on);
   const submit = holdSubmit(on, (text) => ({ text }));
@@ -435,8 +437,11 @@ test("投稿を待つ間に再読み込みしても、質問は表示に戻ら�
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   const pressed = ui.press({ key: `choice-${q}-0` });
   await clock.settle();
+  pane.length = 0;
   await start($);
 
+  // 表示する項目がなくても、開き直されたペインを再読み込みで閉じない。
+  expect(pane).toEqual([]);
   expect(await titles(ui)).toEqual([]);
   expect(savedTitles(saved)).toEqual(["Q"]);
   submit.release();
@@ -619,6 +624,22 @@ test("resolve の保存中に再読み込みしても、消した項目は戻ら
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await titles(ui)).toEqual([]);
   expect(saved.has("items:s1")).toBe(false);
+});
+
+test("再読み込みは、項目があればペインを開き、なくても閉じない", async ($, on) => {
+  const pane = hookSession(on);
+  fakeStore(on);
+  await start($);
+  const a = await add($, { title: "A" });
+
+  pane.length = 0;
+  await start($);
+  expect(pane).toEqual(["open"]);
+
+  await $.tool.call({ tool: TOOL, action: "resolve", id: a } as never);
+  pane.length = 0;
+  await start($);
+  expect(pane).toEqual([]);
 });
 
 test("session id が変わったあとの再読み込みは、その id の保存した一覧を使う", async ($, on) => {
