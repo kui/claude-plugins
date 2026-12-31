@@ -36,7 +36,9 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 設計が変わる issue と、その変更に依存する issue（同じ状態やメッセージを使うもの）を並べて進めない。依存する側は、設計が変わる側の PR がマージされるまで止め、その間はレビューもしない。
 - ほかのグループの PR が触るファイルを触る issue や、ほかのグループの PR で作る関数を使うと簡単になる issue は、対象外にせず Stacked PR（`gh stack`）にする。下の PR ができてから、その上に積む子セッションを始める。ただし、下の PR の設計がまだ変わりうるとき（設計のレビュー中や、作りを変える指摘が残っているとき）は、上の PR を始めない。
   - 始める前に、`gh stack` が使えるか（拡張が入っているか、リポジトリで有効か）を確かめる。使えないときは、base をつけ替えただけの PR で代わりにせず、その issue を対象外にして理由を報告に書く。
-  - 下の PR を直したら、上の PR の子セッションに `gh stack` で rebase させ、上の PR もレビューし直す。
+  - 下の PR のコミットが増えたら（レビューの指摘や CI の失敗の修正を push したときなど）、このセッション（issue-cleanup を実行しているセッション）が、push を確かめた直後に、上の PR を担当するセッションに `SendMessage` で知らせる。内容は、下の PR の番号と新しい head、上の PR を `gh stack` で rebase してレビューし直すこと。
+    - 相手は、整理の子セッションと、「対象外にした issue の方針が決まったら」の節で始めた切り離したセッションの両方。上に積まれた PR は `gh pr list --state open --base <下の PR のブランチ> --json number,headRefName` で探す。まだ PR を作っていないセッションもあるので、下の PR とファイルが重なる作業を始めたセッションにも知らせる。
+    - 上の PR を自分の worktree で積んだときは、自分で rebase してレビューし直す。
   - 自分の worktree で積むときは、下の PR の head からブランチを作ってコミットし、`gh stack link --base <base> --open <下の PR> <自分のブランチ>` を実行する（push と PR の作成まで行われる。タイトルはブランチ名になるので `gh pr edit` で直す）。`link` だけではローカルに Stack の記録が作られず `gh stack view --json` が exit 2 で失敗するので、先に `gh stack checkout <自分の PR> --print-path` を実行する。
 - open な PR が触っているファイルと重ならないようにする（その PR の上に Stacked PR として積むものを除く）。
 - 触るファイルが重ならないようにグループに分ける。1 グループ = 1 子セッション = 1 PR。同じファイルを触る issue（テストファイルを含む）は同じグループにするか、どちらか一方だけが触るように分担を書く。
@@ -111,7 +113,12 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 
 ## 終わったら
 
-- 各 PR の差分と CI を自分で確かめ、issue から外れた変更がないか、ほかの PR と同じファイルを触っていないかを見る。CI は push の直後だと実行中なので、`gh pr checks <番号>` で結果が出るまで見る。各 worktree でテストのコマンドを実行する（worktree の場所は `gh pr view <番号> --json headRefName` のブランチ名で `git worktree list` から探す。worktree のディレクトリ名とブランチ名は一致しないことがある。Bash で `cd` するとセッションの作業ディレクトリが変わるので、サブシェル `( cd … && … )` で実行する）。
+- 各 PR の差分と CI を自分で確かめ、issue から外れた変更がないか、ほかの PR と同じファイルを触っていないかを見る。CI は push の直後だと実行中なので、`gh pr checks <番号>` で結果が出るまで見る。
+- 各 PR の worktree でテストのコマンドを実行する（worktree の場所は `gh pr view <番号> --json headRefName` のブランチ名で `git worktree list` から探す。worktree のディレクトリ名とブランチ名は一致しないことがある。Bash で `cd` するとセッションの作業ディレクトリが変わるので、サブシェル `( cd … && … )` で実行する）。ただし、CI がテストのコマンドと同じものをその PR の今の head で実行して成功していれば、その PR では省く。省くのは次の 3 つを全部確かめたときだけで、確かめたジョブの URL を報告に書く。CI がない、実行する内容が違う、この手順で確かめられない（GitHub Actions 以外の CI など）ときは実行する。
+  1. `gh pr view <番号> --json headRefOid` で head を調べ、`git fetch origin` のあと、その head のワークフローを読む（`git ls-tree --name-only <head> .github/workflows/` と `git show <head>:.github/workflows/<ファイル>`）。PR の head で動くジョブ（`pull_request` など）が、テストのコマンドの全部を実行し、`continue-on-error` や `|| true` で失敗を無視していない。
+  2. `gh api repos/<owner>/<repo>/commits/<head>/check-runs --jq '.check_runs[] | [.name, .conclusion, .details_url] | @tsv'` で、そのジョブが `success` になっている。
+  3. `details_url` の末尾の `/job/<id>` の id を使い、`gh api repos/<owner>/<repo>/actions/jobs/<id> --jq '.steps[] | [.name, .conclusion] | @tsv'` で、テストのコマンドを実行するステップが `success`（`skipped` でない）になっている。
+- 全 PR をマージした状態でも、テストのコマンドを実行する（手順は「実行環境での注意」の節）。各 PR の CI が成功していても省かない。
 - 各 PR の `gh pr view <番号> --json closingIssuesReferences` が、担当の issue だけを指しているかを確かめる。子セッションが説明を書き直したときに、別の PR の本文に置き換わっていたことがある。
 - 同じファイルを分担して触っている PR があれば、`git merge-tree --write-tree origin/<ブランチ A> origin/<ブランチ B>` でコンフリクトしないかを確かめる（終了コードが 0 ならコンフリクトなし）。
 - 全 PR をマージした状態のコードで、並行して進めたために起きた重複や漏れを探す。子セッションはそれぞれ自分の PR しか見ていないので、PR をまたいだ問題は、コンフリクトがなくテストが成功しても残る。次を確かめる。
@@ -139,7 +146,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 決まった方針を issue にコメントで記録する。public リポジトリでセキュリティや秘密・個人情報が絡むものはコメントせず、着手するなら下のブリーフに直接書き、着手しないなら `kind: "todo"` で登録する。
 - ユーザーが着手も頼んだら、切り離した新しいセッション（`start_session` のあと同じターンで `detach_session`）で直させる。ブリーフには、「子セッションへのブリーフ」の節の項目に加えて、次を書く。
   - 方針を記録したコメントの URL（コメントしなかったときは、方針そのもの）。
-  - 触るファイルが未マージの PR と重なるなら、その PR の上に Stacked PR として積むこと。
+  - 触るファイルが未マージの PR と重なるなら、その PR の上に Stacked PR として積むこと。積んだあとで下の PR のコミットが増えたら、「候補の選び方」の節のとおり、このセッションから知らせる。
   - PR を作ったら、`pr-review:review-by-change` でレビューと指摘の修正、`pr-review:fresh-approval` まで行うこと。`pr-review:fresh-approval` には、決まった方針を `--record` で渡す。
 
 ## マージを頼まれたら
@@ -147,6 +154,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 マージはユーザーが頼んだときだけ行う。頼まれたら、次の手順で進める。
 
 - 「マージの順番」の節の順にマージする。マージの方法は、リポジトリで許可されているものを使う（`gh api repos/<owner>/<repo> --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`）。
+- Stack に入っている PR は、`pr-review:stacked-pr` の「マージする」の節に従う（`gh pr merge` ではマージできない）。上に未マージの PR が残るときに知らせる相手には、切り離して始めたセッションも含む。
 - 自動マージ（`gh pr merge --auto`）は使わない。CI の成功を条件にマージを頼まれたら、CI が終わるのを待ち（`gh pr checks <番号> --watch` をバックグラウンドで実行する）、成功を確かめてからマージする。
 - 全部マージしたら、`<base>` の最新のコミットの CI と、各 PR の `Closes #…` の issue が閉じたことを確かめる。
 - 「終わったら」の「並行して進めたために起きた重複や漏れ」の確認を、マージしたあとの `<base>` でもう一度行う。マージ後に足した PR（`kind: "todo"` の項目を片付けた PR など）も含める。見つかったものは issue にし、報告に書く。
