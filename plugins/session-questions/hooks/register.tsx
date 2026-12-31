@@ -18,10 +18,16 @@ const lastError = atom(
   null,
 );
 
+// items を書いたセッションの id。session id は /clear などで実行中に変わる。
+const owner = atom(
+  { plugin: "session-questions", key: "owner" } as const,
+  null,
+);
+
 // $.state はセッションの実行中しか残らず、$.store はアプリを再起動しても残るので、
 // 各セッションの一覧をセッションの id をキーにして $.store にも書いておく。
-async function storeKey($: EngineInterface): Promise<string> {
-  return `items:${await $.session.id()}`;
+function storeKey(sessionId: string): string {
+  return `items:${sessionId}`;
 }
 
 // 半透明の灰色なら、ライトとダークのどちらのテーマでも見出しの文字が読める。
@@ -59,8 +65,10 @@ function write(
   fn: (list: Item[]) => Item[],
 ): Promise<Item[]> {
   const written = writing.then(async () => {
+    const sessionId = await $.session.id();
     const list = await update($, items, (list) => fn([...list]));
-    const key = await storeKey($);
+    await update($, owner, () => sessionId);
+    const key = storeKey(sessionId);
     if (list.length === 0) await $.store.delete(key);
     else await $.store.set(key, list.map(withoutSending));
     return list;
@@ -69,15 +77,29 @@ function write(
   return written;
 }
 
+async function showPane($: EngineInterface, list: Item[]): Promise<void> {
+  $.ui.status(undefined);
+  if (shown(list).length === 0) await $.ui.close({ id: PANE });
+  else void $.ui.open({ id: PANE, title: TITLE });
+}
+
 async function save(
   $: EngineInterface,
   fn: (list: Item[]) => Item[],
 ): Promise<Item[]> {
   const list = await write($, fn);
-  $.ui.status(undefined);
-  if (shown(list).length === 0) await $.ui.close({ id: PANE });
-  else void $.ui.open({ id: PANE, title: TITLE });
+  await showPane($, list);
   return list;
+}
+
+async function report($: EngineInterface, message: string): Promise<void> {
+  await update($, lastError, () => message);
+  $.ui.toast(message);
+  void $.ui.open({ id: PANE, title: TITLE });
+}
+
+function reasonOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function remove($: EngineInterface, id: string): Promise<Item[]> {
@@ -87,14 +109,15 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
 const MAX_CHOICES = 6;
 
 // 投稿する前に項目に sending を付けて隠すので、投稿が終わる前にもう一度押しても答える項目がない。
-// 項目は投稿できてから消し、断られたときや失敗したときは sending を外して表示に戻す。
+// 項目は投稿できてから消し、投稿できなかったときは sending を外して表示に戻す。
 async function answer(
   $: EngineInterface,
   one: Item,
   choice: string,
 ): Promise<void> {
   let claimed = false;
-  await save($, (list) => {
+  // 印を付けても $.store に書く内容は変わらないので、ここでは保存しない。
+  const marked = await update($, items, (list) => {
     claimed = shown(list).some((x) => x.id === one.id);
     return list.map((x) => (x.id === one.id ? { ...x, sending: true } : x));
   });
@@ -102,27 +125,35 @@ async function answer(
 
   let failure: string | undefined;
   try {
+    await showPane($, marked);
     const sent = await $.prompt.submit({
       text: `「${one.title}」への回答：${choice}`,
       asUser: true,
     });
     failure = sent.drop;
   } catch (error) {
-    failure = error instanceof Error ? error.message : String(error);
+    failure = reasonOf(error);
   }
 
   if (failure === undefined) {
-    // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
-    await write($, (list) => list.filter((x) => x.id !== one.id));
+    try {
+      // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
+      await write($, (list) => list.filter((x) => x.id !== one.id));
+    } catch (error) {
+      await report(
+        $,
+        `「${one.title}」への回答は投稿しましたが、一覧を保存できませんでした：${reasonOf(error)}`,
+      );
+      return;
+    }
     await update($, lastError, () => null);
     return;
   }
-  const message = `「${one.title}」への回答を投稿できませんでした：${failure}`;
-  await save($, (list) =>
+  // 印を外しても $.store に書く内容は変わらないので、ここでも保存しない。
+  await update($, items, (list) =>
     list.map((x) => (x.id === one.id ? withoutSending(x) : x)),
   );
-  await update($, lastError, () => message);
-  $.ui.toast(message);
+  await report($, `「${one.title}」への回答を投稿できませんでした：${failure}`);
 }
 
 export const register: Register = (on) => {
@@ -181,10 +212,15 @@ export const register: Register = (on) => {
       description: "このセッションの未回答の質問とやることをペインに表示する",
     });
 
-    const stored = await $.store.get(await storeKey($));
-    if (Array.isArray(stored) && stored.length > 0) {
-      // 再読み込みでは $.state が残るので、投稿中の印がある $.state のほうを使う。
-      await save($, (list) => (list.length > 0 ? list : (stored as Item[])));
+    // このセッションが書いた $.state は、保存に失敗していても $.store より新しい。
+    const sessionId = await $.session.id();
+    if ((await read($, owner)) === sessionId) {
+      await save($, (list) => list);
+    } else {
+      const stored = await $.store.get(storeKey(sessionId));
+      if (Array.isArray(stored) && stored.length > 0) {
+        await save($, () => stored as Item[]);
+      }
     }
 
     return next(e);
