@@ -324,6 +324,31 @@ test("保存に失敗しても、次の書き換えは保存される", async ($
   expect(savedTitles(saved)).toEqual(["A", "B"]);
 });
 
+test("list は項目を 1 行ずつ返し、投稿を待つ質問は出さない", async ($, on) => {
+  hookSession(on);
+  fakeStore(on);
+  const clock = mock.clock(on);
+  const submit = holdSubmit(on, (text) => ({ text }));
+  await start($);
+  const a = await add($, { title: "A" });
+  const q = await add($, { title: "Q", choices: ["yes"] });
+  const listed = async (): Promise<unknown> =>
+    (
+      (await $.tool.call({ tool: TOOL, action: "list" } as never)) as {
+        result?: unknown;
+      }
+    ).result;
+
+  expect(await listed()).toBe(`- [${a}] (質問) A\n- [${q}] (質問) Q`);
+
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const pressed = ui.press({ key: `choice-${q}-0` });
+  await clock.settle();
+  expect(await listed()).toBe(`- [${a}] (質問) A`);
+  submit.release();
+  await pressed;
+});
+
 test("投稿を待つ間も質問は $.store に残り、投稿できたら消える", async ($, on) => {
   const pane = hookSession(on);
   const saved = fakeStore(on);
