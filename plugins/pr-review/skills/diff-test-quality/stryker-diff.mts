@@ -44,34 +44,65 @@ function changedRanges(): LineRange[] {
   const selected = new Set(
     git("ls-files", "-z", "--error-unmatch", "--", ...paths).split("\0"),
   );
-  const lines = git(
+  const mergeBase = git("merge-base", base, "HEAD").trim();
+  // "M\0file\0" の並び。名前の変更は "R087\0old\0new\0"。
+  const entries = git(
     "diff",
-    "--merge-base",
     "--relative",
-    "--unified=0",
+    "--name-status",
+    "-z",
     "--find-renames",
-    "--no-color",
-    "--no-ext-diff",
-    "--src-prefix=a/",
-    "--dst-prefix=b/",
-    base,
-  ).split("\n");
+    "--diff-filter=d",
+    mergeBase,
+  ).split("\0");
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "stryker-diff-"));
   const ranges: LineRange[] = [];
-  let file: string | undefined;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i] ?? "";
-    if (line.startsWith("+++ ")) file = line.slice(6).trimEnd();
-    const m = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
-    if (!m) continue;
-    const removed = Number(m[1] ?? 1);
-    const start = Number(m[2]);
-    const added = Number(m[3] ?? 1);
-    // 中身の行が "+++ " や "@@ " で始まることがあるので、読み飛ばす。
-    i += removed + added;
-    if (added > 0 && file !== undefined && selected.has(file))
-      ranges.push({ file, start, end: start + added - 1 });
+  try {
+    for (let i = 0; i + 1 < entries.length;) {
+      const status = entries[i++] ?? "";
+      const before = entries[i++] ?? "";
+      const file = status.startsWith("R") ? (entries[i++] ?? "") : before;
+      if (!selected.has(file)) continue;
+      const old = status === "A" ? "" : git("show", `${mergeBase}:./${before}`);
+      const current = fs.readFileSync(path.join(root, file), "utf8");
+      for (const [start, count] of addedLines(tempDir, old, current))
+        ranges.push({ file, start, end: start + count - 1 });
+    }
+  } finally {
+    fs.rmSync(tempDir, { recursive: true, force: true });
   }
   return ranges;
+}
+
+function addedLines(
+  dir: string,
+  old: string,
+  current: string,
+): [start: number, count: number][] {
+  // -b は行頭の空白が 0 文字と 1 文字以上の行を別とみなすので、全部の行頭に 1 文字足して比べる。
+  for (const [name, text] of Object.entries({ old, current }))
+    fs.writeFileSync(path.join(dir, name), text.replace(/(^|\n)(?!$)/g, "$1 "));
+  const { status, stdout, stderr } = spawnSync(
+    "git",
+    [
+      "diff",
+      "--no-index",
+      "--ignore-space-change",
+      "--unified=0",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+      "old",
+      "current",
+    ],
+    { cwd: dir, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 },
+  );
+  // --no-index の終了コードは、差があると 1。
+  if (status !== 0 && status !== 1)
+    throw new Error(`git diff failed: ${stderr}`);
+  return [...stdout.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)]
+    .map((m): [number, number] => [Number(m[1]), Number(m[2] ?? 1)])
+    .filter(([, count]) => count > 0);
 }
 
 // `[id].ts` のような名前が glob として読まれないようにする。

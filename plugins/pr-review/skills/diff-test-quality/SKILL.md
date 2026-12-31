@@ -43,6 +43,8 @@ node "${CLAUDE_SKILL_DIR}/stryker-diff.mts" --root <worktree> --base <比較の�
 
 `stryker-diff.mts` は、`<base>` との分岐点から変わった行だけを `mutate` に入れて Stryker を実行し、残った書き換え（`Survived`・`NoCoverage`・`Timeout`）を、場所・元のコード（`-`）・書き換え後（`+`）つきで表示する。レポートは `reports/mutation.json` に出る（`--report` で変えられる）。
 
+インデントが変わっただけの行は対象にしない。行の途中や文字列の中でも、続く空白の数（1 個以上どうし）だけが違う行は対象にしないので、確かめるときは `--full <ファイル>` でファイル全体を書き換える。
+
 設定は、worktree の直下にある Stryker の設定ファイルを引き継ぐ。別の設定を使うときは `--config` で渡す。`mutate`・`disableBail`・`incremental`・`reporters`・`jsonReporter`・`thresholds.break` はスクリプトが上書きするので、書かなくてよい。
 
 リポジトリに設定がないか、「0. 準備」の調整が要るときは、テストランナーに合わせて設定を書く。vitest の例：
