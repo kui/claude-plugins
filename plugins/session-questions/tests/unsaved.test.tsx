@@ -48,7 +48,10 @@ test("add は store.set に失敗しても成功し、保存できなかった�
 
   faults.set = false;
   const next = await call($, { action: "add", title: "B" });
-  expect(String(next.result)).not.toContain("保存できません");
+  // 保存できたときの結果には、知らせる文も空の行も付かない。
+  expect(String(next.result)).toMatch(
+    /^id \w+ で追加しました。\n- \[\w+\] \(質問\) A\n- \[\w+\] \(質問\) B$/,
+  );
   expect(savedTitles(saved)).toEqual(["A", "B"]);
 });
 
