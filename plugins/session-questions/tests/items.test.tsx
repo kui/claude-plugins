@@ -864,6 +864,26 @@ test("残したエラーは、次の回答が投稿されるか「エラーを�
   expect(await errorText()).toBeUndefined();
 });
 
+test("title と body が文字列でなければ断り、項目を足さない", async ($, on) => {
+  hookSession(on);
+  const saved = fakeStore(on);
+  await start($);
+  const deny = async (input: object) =>
+    (
+      (await $.tool.call({ tool: TOOL, action: "add", ...input } as never)) as {
+        deny?: string;
+      }
+    ).deny;
+
+  for (const title of [undefined, "", 5]) {
+    expect(await deny({ title })).toBe("add には文字列の title が要ります。");
+  }
+  expect(await deny({ title: "Q", body: 5 })).toBe(
+    "body は文字列にしてください。",
+  );
+  expect(saved.size).toBe(0);
+});
+
 test("choices が空でない文字列の配列でなければ断る", async ($, on) => {
   await startWithChoices($, on);
   for (const choices of [["a", ""], ["a", " "], ["a", 1], "a"]) {

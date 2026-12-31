@@ -314,7 +314,12 @@ export const register: Register = (on) => {
     };
 
     if (input.action === "add") {
-      if (!input.title) return { deny: "add には title が要ります。" };
+      if (typeof input.title !== "string" || !input.title) {
+        return { deny: "add には文字列の title が要ります。" };
+      }
+      if (input.body !== undefined && typeof input.body !== "string") {
+        return { deny: "body は文字列にしてください。" };
+      }
       const choices = input.choices ?? [];
       if (
         !Array.isArray(choices) ||
