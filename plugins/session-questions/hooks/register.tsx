@@ -109,7 +109,7 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
 const MAX_CHOICES = 6;
 
 const NOT_DRAWN =
-  "「このセッションの質問」ペインが画面に出ていません。サイドパネルが非表示なら、セッション上部の「Show side panel」ボタンで表示してください。";
+  "「このセッションの質問」ペインが画面に出ていません。サイドパネルが非表示なら、セッション上部の「Show side panel」ボタンで表示してください。別のペインが手前なら、サイドパネルで「このセッションの質問」に切り替えてください。";
 
 let paneDraws = 0;
 
