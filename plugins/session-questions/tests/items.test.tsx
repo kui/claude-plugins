@@ -1,4 +1,4 @@
-import { expect, test } from "claude-code/testing";
+import { expect, mock, test } from "claude-code/testing";
 import type { TestBody } from "claude-code/testing";
 
 const PANE = {
@@ -116,6 +116,318 @@ test("プロンプトの上の帯のボタンでペインを開く", async ($, o
   await ui.press({ key: "open" });
   expect(opened).toEqual(["session-questions"]);
   await ui.unmount();
+});
+
+// $.store の代わりの Map。実際の $.store と同じく、値は JSON にして持つ。
+function fakeStore(on: Parameters<TestBody>[1]): Map<string, string> {
+  const saved = new Map<string, string>();
+  on("store.get", (_, e) => {
+    const json = saved.get(e.key);
+    return { value: json === undefined ? undefined : JSON.parse(json) };
+  });
+  on("store.set", (_, e) => {
+    saved.set(e.key, JSON.stringify(e.value));
+    return { value: undefined };
+  });
+  on("store.delete", (_, e) => {
+    saved.delete(e.key);
+    return { value: undefined };
+  });
+  return saved;
+}
+
+function savedTitles(saved: Map<string, string>): string[] | undefined {
+  const json = saved.get("items:s1");
+  if (json === undefined) return undefined;
+  return (JSON.parse(json) as { title: string }[]).map((one) => one.title);
+}
+
+async function start($: Parameters<TestBody>[0]): Promise<void> {
+  await $.session.start({ cwd: "/", surface: "desktop", isInteractive: true });
+}
+
+async function add(
+  $: Parameters<TestBody>[0],
+  input: { title: string; choices?: string[] },
+): Promise<string> {
+  const added = await $.tool.call({
+    tool: TOOL,
+    action: "add",
+    ...input,
+  } as never);
+  const id = /id (\w+) で追加/.exec(
+    String((added as { result?: unknown }).result),
+  )?.[1];
+  expect(id).toBeTruthy();
+  return id ?? "";
+}
+
+async function titles(ui: {
+  findAll: (query: {
+    type: "Text";
+    text: RegExp;
+  }) => Promise<readonly { text: string }[]>;
+}): Promise<string[]> {
+  const found = await ui.findAll({ type: "Text", text: /^(質問|やること)：/ });
+  return found.map((one) => one.text);
+}
+
+// ui.open と ui.close の呼び出しを順に記録する。
+function hookSession(on: Parameters<TestBody>[1]): string[] {
+  const pane: string[] = [];
+  on("command.register", () => ({ value: { command: "questions" } }));
+  on("tool.register", () => ({ value: { tool: "items" } }));
+  on("ui.open", () => {
+    pane.push("open");
+    return { value: { isPlaced: true } };
+  });
+  on("ui.close", () => {
+    pane.push("close");
+    return { value: undefined };
+  });
+  on("session.start", (_, e) => ({ cwd: e.cwd }));
+  on("session.id", () => ({ value: "s1" }));
+  return pane;
+}
+
+// 投稿を release するまで待たせる。
+function holdSubmit(
+  on: Parameters<TestBody>[1],
+  result: (text: string) => { text: string } | { drop: string },
+): { sent: string[]; release: () => void } {
+  const sent: string[] = [];
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("prompt.submit", async (_, e) => {
+    sent.push(e.text);
+    await gate;
+    return result(e.text);
+  });
+  return { sent, release: () => release() };
+}
+
+test("一覧を書き換えるたびに $.store に保存し、空になったら消す", async ($, on) => {
+  hookSession(on);
+  const saved = fakeStore(on);
+  await start($);
+
+  const a = await add($, { title: "A" });
+  expect(savedTitles(saved)).toEqual(["A"]);
+  const b = await add($, { title: "B" });
+  expect(savedTitles(saved)).toEqual(["A", "B"]);
+  await $.tool.call({ tool: TOOL, action: "resolve", id: a } as never);
+  expect(savedTitles(saved)).toEqual(["B"]);
+  await $.tool.call({ tool: TOOL, action: "resolve", id: b } as never);
+  expect(saved.has("items:s1")).toBe(false);
+});
+
+test("並行して足しても、$.store に古い一覧が残らない", async ($, on) => {
+  hookSession(on);
+  const clock = mock.clock(on);
+  const saved = new Map<string, string>();
+  let release = (): void => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let calls = 0;
+  on("store.get", () => ({ value: undefined }));
+  on("store.set", async (_, e) => {
+    // 1 回目の保存だけ遅らせて、あとの保存が追い越せるようにする。
+    if (calls++ === 0) await gate;
+    saved.set(e.key, JSON.stringify(e.value));
+    return { value: undefined };
+  });
+  await start($);
+
+  const first = add($, { title: "A" });
+  await clock.settle();
+  const second = add($, { title: "B" });
+  await clock.settle();
+  release();
+  await Promise.all([first, second]);
+
+  expect(savedTitles(saved)).toEqual(["A", "B"]);
+});
+
+test("保存に失敗しても、次の書き換えは保存される", async ($, on) => {
+  hookSession(on);
+  const saved = new Map<string, string>();
+  let fail = true;
+  on("store.get", () => ({ value: undefined }));
+  on("store.set", (_, e) => {
+    if (fail) throw new Error("disk full");
+    saved.set(e.key, JSON.stringify(e.value));
+    return { value: undefined };
+  });
+  await start($);
+
+  await expect(add($, { title: "A" })).rejects.toThrow();
+  fail = false;
+  await add($, { title: "B" });
+
+  expect(savedTitles(saved)).toEqual(["A", "B"]);
+});
+
+test("投稿を待つ間も質問は $.store に残り、投稿できたら消える", async ($, on) => {
+  const pane = hookSession(on);
+  const saved = fakeStore(on);
+  const clock = mock.clock(on);
+  const submit = holdSubmit(on, (text) => ({ text }));
+  await start($);
+  await add($, { title: "A" });
+  const q = await add($, { title: "Q", choices: ["yes"] });
+
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const pressed = ui.press({ key: `choice-${q}-0` });
+  await clock.settle();
+
+  expect(submit.sent).toHaveLength(1);
+  expect(await titles(ui)).toEqual(["質問：A"]);
+  const band = await $.ui.mount({
+    plugin: "session-questions",
+    component: "AbovePrompt",
+    surface: "desktop",
+    props: { hasSurvey: false, isCollapsed: false, isWorking: false },
+  } as never);
+  expect((await band.find({ type: "Text", text: /返事待ち/ }))?.text).toBe(
+    "返事待ち 1 件・やること 0 件 ",
+  );
+  await band.unmount();
+  expect(savedTitles(saved)).toEqual(["A", "Q"]);
+  // $.store に sending が残ると、再起動後に質問が表示されない。
+  expect(saved.get("items:s1")).not.toContain("sending");
+  const listed = await $.tool.call({ tool: TOOL, action: "list" } as never);
+  expect((listed as { result?: unknown }).result).not.toContain("Q");
+
+  // 待つ間にほかの項目が足されたり消されたりしても、質問は残る。
+  await add($, { title: "B" });
+  expect(savedTitles(saved)).toEqual(["A", "Q", "B"]);
+
+  pane.length = 0;
+  submit.release();
+  await pressed;
+
+  expect(savedTitles(saved)).toEqual(["A", "B"]);
+  expect(await titles(ui)).toEqual(["質問：A", "質問：B"]);
+  expect(pane).toEqual([]);
+});
+
+test("待つ間に項目が増減してから投稿に失敗すると、質問は元の並びに戻る", async ($, on) => {
+  const pane = hookSession(on);
+  const saved = fakeStore(on);
+  const clock = mock.clock(on);
+  const submit = holdSubmit(on, () => ({ drop: "stopped" }));
+  on("ui.toast", () => ({ value: undefined }));
+  await start($);
+  const a = await add($, { title: "A" });
+  const q = await add($, { title: "Q", choices: ["yes"] });
+
+  pane.length = 0;
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const pressed = ui.press({ key: `choice-${q}-0` });
+  await clock.settle();
+  await $.tool.call({ tool: TOOL, action: "resolve", id: a } as never);
+  await add($, { title: "B" });
+  pane.length = 0;
+  submit.release();
+  await pressed;
+
+  expect(await titles(ui)).toEqual(["質問：Q", "質問：B"]);
+  expect(savedTitles(saved)).toEqual(["Q", "B"]);
+  expect(pane).toEqual(["open"]);
+});
+
+test("待つ間に resolve した質問は、投稿に失敗しても戻らない", async ($, on) => {
+  const pane = hookSession(on);
+  const saved = fakeStore(on);
+  const clock = mock.clock(on);
+  const submit = holdSubmit(on, () => ({ drop: "stopped" }));
+  on("ui.toast", () => ({ value: undefined }));
+  await start($);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+
+  pane.length = 0;
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const pressed = ui.press({ key: `choice-${q}-0` });
+  await clock.settle();
+  // 表示する項目がなくなるので、待つ間はペインを閉じる。
+  expect(pane).toEqual(["close"]);
+  const listed = await $.tool.call({ tool: TOOL, action: "list" } as never);
+  expect((listed as { result?: unknown }).result).toBe(
+    "未回答の質問とやることはありません。",
+  );
+  const res = await $.tool.call({
+    tool: TOOL,
+    action: "resolve",
+    id: q,
+  } as never);
+  expect((res as { deny?: string }).deny).toBeUndefined();
+  expect(saved.has("items:s1")).toBe(false);
+  submit.release();
+  await pressed;
+
+  expect(await titles(ui)).toEqual([]);
+  expect(saved.has("items:s1")).toBe(false);
+});
+
+test("投稿を待つ間に再読み込みしても、質問は表示に戻らない", async ($, on) => {
+  hookSession(on);
+  const saved = fakeStore(on);
+  const clock = mock.clock(on);
+  const submit = holdSubmit(on, (text) => ({ text }));
+  await start($);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const pressed = ui.press({ key: `choice-${q}-0` });
+  await clock.settle();
+  await start($);
+
+  expect(await titles(ui)).toEqual([]);
+  expect(savedTitles(saved)).toEqual(["Q"]);
+  submit.release();
+  await pressed;
+  expect(saved.has("items:s1")).toBe(false);
+});
+
+test("投稿待ちの質問が複数あっても、投稿が終わった質問だけを消すか戻す", async ($, on) => {
+  hookSession(on);
+  const saved = fakeStore(on);
+  const clock = mock.clock(on);
+  const finish = new Map<string, () => void>();
+  on("prompt.submit", async (_, e) => {
+    const title = /「(.+)」/.exec(e.text)?.[1] ?? "";
+    await new Promise<void>((resolve) => finish.set(title, resolve));
+    return title === "Q2" ? { drop: "stopped" } : { text: e.text };
+  });
+  on("ui.toast", () => ({ value: undefined }));
+  await start($);
+  const ids: string[] = [];
+  for (const title of ["Q1", "Q2", "Q3"]) {
+    ids.push(await add($, { title, choices: ["yes"] }));
+  }
+
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  const pressed: Promise<unknown>[] = [];
+  for (const id of ids) {
+    pressed.push(ui.press({ key: `choice-${id}-0` }));
+    await clock.settle();
+  }
+  finish.get("Q1")?.();
+  await pressed[0];
+  expect(savedTitles(saved)).toEqual(["Q2", "Q3"]);
+  expect(await titles(ui)).toEqual([]);
+
+  finish.get("Q2")?.();
+  await pressed[1];
+  expect(savedTitles(saved)).toEqual(["Q2", "Q3"]);
+  expect(await titles(ui)).toEqual(["質問：Q2"]);
+
+  finish.get("Q3")?.();
+  await pressed[2];
+  expect(savedTitles(saved)).toEqual(["Q2"]);
 });
 
 async function startWithChoices(
@@ -243,17 +555,19 @@ test("残したエラーは、次の回答が投稿されるか「エラーを�
   expect(await errorText()).toBeUndefined();
 });
 
-test("choices が文字列の配列でなければ断る", async ($, on) => {
+test("choices が空でない文字列の配列でなければ断る", async ($, on) => {
   await startWithChoices($, on);
-  const res = await $.tool.call({
-    tool: TOOL,
-    action: "add",
-    title: "Q",
-    choices: ["", 1],
-  } as never);
-  expect((res as { deny?: string }).deny).toBe(
-    "choices は空でない文字列の配列にしてください。",
-  );
+  for (const choices of [["a", ""], ["a", " "], ["a", 1], "a"]) {
+    const res = await $.tool.call({
+      tool: TOOL,
+      action: "add",
+      title: "Q",
+      choices,
+    } as never);
+    expect((res as { deny?: string }).deny).toBe(
+      "choices は空でない文字列の配列にしてください。",
+    );
+  }
 });
 
 test("投稿が終わる前にもう一度押しても、回答は 1 回だけ投稿される", async ($, on) => {
@@ -269,6 +583,7 @@ test("投稿が終わる前にもう一度押しても、回答は 1 回だけ�
     return { text };
   });
   const id = await startWithChoices($, on);
+  await add($, { title: "ほかの質問" });
 
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   const first = ui.press({ key: `choice-${id}-0` });

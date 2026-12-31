@@ -32,24 +32,50 @@ const KIND_LABEL: Record<ItemKind, string> = {
   todo: "やること",
 };
 
+function shown(list: readonly Item[]): Item[] {
+  return list.filter((one) => !one.sending);
+}
+
 function describe(list: readonly Item[]): string {
-  if (list.length === 0) return "未回答の質問とやることはありません。";
-  return list
+  const visible = shown(list);
+  if (visible.length === 0) return "未回答の質問とやることはありません。";
+  return visible
     .map((one) => `- [${one.id}] (${KIND_LABEL[one.kind]}) ${one.title}`)
     .join("\n");
+}
+
+function withoutSending(one: Item): Item {
+  const copy = { ...one };
+  delete copy.sending;
+  return copy;
+}
+
+// $.store への書き込みが追い越し合うと古い一覧が残るので、書き換えは 1 件ずつ行う。
+let writing: Promise<unknown> = Promise.resolve();
+
+// $.store には投稿を待っている項目も残し、待つ間にアプリが終了しても戻るようにする。
+function write(
+  $: EngineInterface,
+  fn: (list: Item[]) => Item[],
+): Promise<Item[]> {
+  const written = writing.then(async () => {
+    const list = await update($, items, (list) => fn([...list]));
+    const key = await storeKey($);
+    if (list.length === 0) await $.store.delete(key);
+    else await $.store.set(key, list.map(withoutSending));
+    return list;
+  });
+  writing = written.catch(() => {});
+  return written;
 }
 
 async function save(
   $: EngineInterface,
   fn: (list: Item[]) => Item[],
 ): Promise<Item[]> {
-  await update($, items, (list) => fn([...list]));
-  const list: Item[] = await read($, items);
-  const key = await storeKey($);
-  if (list.length === 0) await $.store.delete(key);
-  else await $.store.set(key, list);
+  const list = await write($, fn);
   $.ui.status(undefined);
-  if (list.length === 0) await $.ui.close({ id: PANE });
+  if (shown(list).length === 0) await $.ui.close({ id: PANE });
   else void $.ui.open({ id: PANE, title: TITLE });
   return list;
 }
@@ -60,19 +86,19 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
 
 const MAX_CHOICES = 6;
 
-// 投稿する前に項目を一覧から消すので、投稿が終わる前にもう一度押しても答える項目がない。
-// 投稿が断られたときや失敗したときは、項目を元の位置に戻す。
+// 投稿する前に項目に sending を付けて隠すので、投稿が終わる前にもう一度押しても答える項目がない。
+// 項目は投稿できてから消し、断られたときや失敗したときは sending を外して表示に戻す。
 async function answer(
   $: EngineInterface,
   one: Item,
   choice: string,
 ): Promise<void> {
-  let at = -1;
+  let claimed = false;
   await save($, (list) => {
-    at = list.findIndex((x) => x.id === one.id);
-    return at < 0 ? list : list.toSpliced(at, 1);
+    claimed = shown(list).some((x) => x.id === one.id);
+    return list.map((x) => (x.id === one.id ? { ...x, sending: true } : x));
   });
-  if (at < 0) return;
+  if (!claimed) return;
 
   let failure: string | undefined;
   try {
@@ -86,11 +112,15 @@ async function answer(
   }
 
   if (failure === undefined) {
+    // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
+    await write($, (list) => list.filter((x) => x.id !== one.id));
     await update($, lastError, () => null);
     return;
   }
   const message = `「${one.title}」への回答を投稿できませんでした：${failure}`;
-  await save($, (list) => list.toSpliced(Math.min(at, list.length), 0, one));
+  await save($, (list) =>
+    list.map((x) => (x.id === one.id ? withoutSending(x) : x)),
+  );
   await update($, lastError, () => message);
   $.ui.toast(message);
 }
@@ -153,7 +183,8 @@ export const register: Register = (on) => {
 
     const stored = await $.store.get(await storeKey($));
     if (Array.isArray(stored) && stored.length > 0) {
-      await save($, () => stored as Item[]);
+      // 再読み込みでは $.state が残るので、投稿中の印がある $.state のほうを使う。
+      await save($, (list) => (list.length > 0 ? list : (stored as Item[])));
     }
 
     return next(e);
@@ -222,7 +253,7 @@ export const register: Register = (on) => {
   });
 
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
-    const list: Item[] = await read($, items);
+    const list = shown(await read($, items));
     if (e.props.hasSurvey || list.length === 0) return next(e);
 
     const { Box, Button, Text } = $.ui.resolve(e);
@@ -245,7 +276,7 @@ export const register: Register = (on) => {
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
     const { Box, Text, Button, Markdown } = $.ui.resolve(e);
-    const list: Item[] = await read($, items);
+    const list = shown(await read($, items));
     const error: string | null = await read($, lastError);
 
     return (
