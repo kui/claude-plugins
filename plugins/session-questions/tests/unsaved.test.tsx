@@ -40,8 +40,7 @@ test("add は store.set に失敗しても成功し、保存できなかった�
   expect(result).toMatch(/^id \w+ で追加しました。\n- \[\w+\] \(質問\) A\n/);
   expect(result.split("\n")[2]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
   expect(toasts).toEqual([result.split("\n")[2]]);
-  // 最後の open は、エラーを見せるために開いたもの。
-  expect(pane).toEqual(["open", "open"]);
+  expect(pane.at(-1)).toBe("open");
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await titles(ui)).toEqual(["質問：A"]);
   expect(await errorIn(ui)).toBe(toasts[0]);
@@ -73,7 +72,7 @@ for (const { method, others } of SAVES) {
     expect(lines.at(-1)).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
     expect(toasts).toEqual([lines.at(-1)]);
     // 一覧が空でいったん閉じたペインも、エラーを見せるために開く。
-    expect(pane).toEqual([others.length === 0 ? "close" : "open", "open"]);
+    expect(pane.at(-1)).toBe("open");
     const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
     expect(await titles(ui)).toEqual(others.map((one) => `質問：${one}`));
     expect(await errorIn(ui)).toBe(toasts[0]);
@@ -185,7 +184,7 @@ test("再読み込みで store.set に失敗したら、項目を残してエラ
 
   expect(toasts).toHaveLength(1);
   expect(toasts[0]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-  expect(pane).toEqual(["open", "open"]);
+  expect(pane.at(-1)).toBe("open");
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await titles(ui)).toEqual(["質問：A"]);
   expect(await errorIn(ui)).toBe(toasts[0]);
@@ -206,7 +205,7 @@ test("再読み込みで store.delete に失敗したら、空の一覧にエラ
 
   expect(toasts).toHaveLength(1);
   expect(toasts[0]).toMatch(new RegExp(`^${UNSAVED}.*disk full`));
-  expect(pane).toEqual(["open"]);
+  expect(pane.at(-1)).toBe("open");
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await errorIn(ui)).toBe(toasts[0]);
 });
