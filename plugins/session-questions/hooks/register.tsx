@@ -1,5 +1,5 @@
 import { atom, read, update } from "claude-code";
-import type { EngineInterface, Register } from "claude-code";
+import type { EngineInterface, Register, RenderSurface } from "claude-code";
 
 import type { Item, ItemKind } from "../types";
 
@@ -107,6 +107,25 @@ function remove($: EngineInterface, id: string): Promise<Item[]> {
 }
 
 const MAX_CHOICES = 6;
+
+const NOT_DRAWN =
+  "「このセッションの質問」ペインが画面に出ていません。サイドパネルが非表示なら、セッション上部の「Show side panel」ボタンで表示してください。";
+
+let paneDraws = 0;
+
+// 非表示のサイドパネルでも $.ui.open は isPlaced: true を返すので、ペインが描かれたかで見分ける。
+async function openFromBand(
+  $: EngineInterface,
+  surface: RenderSurface,
+): Promise<void> {
+  const before = paneDraws;
+  await $.ui.open({ id: PANE, title: TITLE, focus: true });
+  if (surface !== "desktop") return;
+  // 開いたままのペインは開き直すだけでは描き直されないことがあるので、描き直しを起こして待つ。
+  $.ui.invalidate("ui.render");
+  await $.clock.sleep(1000);
+  if (paneDraws === before) $.ui.toast(NOT_DRAWN);
+}
 
 // 投稿する前に項目に sending を付けて隠すので、投稿が終わる前にもう一度押しても答える項目がない。
 // 項目は投稿できてから消し、投稿できなかったときは sending を外して表示に戻す。
@@ -306,13 +325,14 @@ export const register: Register = (on) => {
         <Button
           key="open"
           label="ペインを開く"
-          onPress={() => $.ui.open({ id: PANE, title: TITLE, focus: true })}
+          onPress={() => openFromBand($, e.surface)}
         />
       </Box>
     );
   });
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
+    if (e.surface === "desktop") paneDraws += 1;
     const { Box, Text, Button, Markdown } = $.ui.resolve(e);
     const list = shown(await read($, items));
     const error: string | null = await read($, lastError);

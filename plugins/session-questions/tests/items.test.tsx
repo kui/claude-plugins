@@ -92,13 +92,24 @@ test("セッションを開き直すと、保存した一覧が戻る", async ($
   await ui.unmount();
 });
 
-test("プロンプトの上の帯のボタンでペインを開く", async ($, on) => {
+// 帯の「ペインを開く」を押す。panes に挙げた画面には、押す前からペインを描いておく。
+async function pressBandOpen(
+  $: Parameters<TestBody>[0],
+  on: Parameters<TestBody>[1],
+  surface: "desktop" | "terminal",
+  panes: readonly ("desktop" | "terminal")[],
+): Promise<{ opened: string[]; toasts: string[] }> {
   const opened: string[] = [];
+  const toasts: string[] = [];
   on("command.register", () => ({ value: { command: "questions" } }));
   on("tool.register", () => ({ value: { tool: "items" } }));
   on("ui.open", (_, e) => {
     opened.push((e as { id: string }).id);
     return { value: { isPlaced: true } };
+  });
+  on("ui.toast", (_, e) => {
+    toasts.push(String((e as { text?: unknown }).text));
+    return { value: undefined };
   });
   on("session.start", (_, e) => ({ cwd: e.cwd }));
   on("session.id", () => ({ value: "s1" }));
@@ -108,22 +119,51 @@ test("プロンプトの上の帯のボタンでペインを開く", async ($, o
     ],
   }));
   on("store.set", () => ({ value: undefined }));
+  const clock = mock.clock(on);
 
   await $.session.start({ cwd: "/", surface: "desktop", isInteractive: true });
   opened.length = 0;
+  for (const pane of panes) await $.ui.mount({ ...PANE, surface: pane });
 
   const ui = await $.ui.mount({
     plugin: "session-questions",
     component: "AbovePrompt",
-    surface: "desktop",
+    surface,
     props: { hasSurvey: false, isCollapsed: false, isWorking: false },
   } as never);
   expect((await ui.find({ type: "Text", text: /返事待ち/ }))?.text).toBe(
     "返事待ち 1 件・やること 0 件 ",
   );
-  await ui.press({ key: "open" });
+  const pressed = ui.press({ key: "open" });
+  await clock.advance(1000);
+  await pressed;
+  return { opened, toasts };
+}
+
+const NOT_DRAWN = [
+  "「このセッションの質問」ペインが画面に出ていません。サイドパネルが非表示なら、セッション上部の「Show side panel」ボタンで表示してください。",
+];
+
+test("プロンプトの上の帯のボタンでペインを開き、描かれたら案内しない", async ($, on) => {
+  const { opened, toasts } = await pressBandOpen($, on, "desktop", ["desktop"]);
   expect(opened).toEqual(["session-questions"]);
-  await ui.unmount();
+  expect(toasts).toEqual([]);
+});
+
+test("帯のボタンを押してもペインが描かれなければ、表示の方法を案内する", async ($, on) => {
+  const { toasts } = await pressBandOpen($, on, "desktop", []);
+  expect(toasts).toEqual(NOT_DRAWN);
+});
+
+test("ほかの画面にペインが描かれても、デスクトップで描かれなければ案内する", async ($, on) => {
+  const { toasts } = await pressBandOpen($, on, "desktop", ["terminal"]);
+  expect(toasts).toEqual(NOT_DRAWN);
+});
+
+test("デスクトップ以外の画面の帯のボタンでは案内しない", async ($, on) => {
+  const { opened, toasts } = await pressBandOpen($, on, "terminal", []);
+  expect(opened).toEqual(["session-questions"]);
+  expect(toasts).toEqual([]);
 });
 
 // $.store の代わりの Map。実際の $.store と同じく、値は JSON にして持つ。
