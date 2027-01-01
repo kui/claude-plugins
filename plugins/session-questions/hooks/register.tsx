@@ -16,8 +16,8 @@ const items = atom({ plugin: "session-questions", key: "items" } as const, [], {
   shape: "items-1",
 });
 
-// 回答の投稿や一覧の保存に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が投稿されるか
-// ユーザーが消すまで一覧に残す。
+// 回答の投稿や一覧の読み込み・保存に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が
+// 投稿されるか、ユーザーが消すか、セッションが変わるまで一覧に残す。
 const lastError = atom(
   { plugin: "session-questions", key: "lastError" } as const,
   null,
@@ -32,6 +32,12 @@ const bandExpanded = atom(
 const owner = atom(
   { plugin: "session-questions", key: "owner" } as const,
   null,
+);
+
+// owner のセッションの $.store の一覧を、まだ items に読み込めていない。
+const unread = atom(
+  { plugin: "session-questions", key: "unread" } as const,
+  false,
 );
 
 // $.state はセッションの実行中しか残らず、$.store はアプリを再起動しても残るので、
@@ -69,8 +75,34 @@ function withoutSending(one: Item): Item {
 // $.store への書き込みが追い越し合うと古い一覧が残るので、書き換えは 1 件ずつ行う。
 let writing: Promise<unknown> = Promise.resolve();
 
-// unsaved は保存に失敗したときに知らせる文。
+// unsaved は $.store に保存できなかったときに知らせる文。
 type Written = { list: Item[]; unsaved?: string };
+
+// failure は読み込めなかった理由。isEmpty は、読み込んだ結果、保存した一覧がなかったこと。
+type Loaded = { failure?: string; isEmpty?: boolean };
+
+// まだ読み込めていなければ、$.store の一覧を items に足し合わせる。
+async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
+  if ((await read($, owner)) !== sessionId) {
+    // 途中で止まっても読み直せるように、owner を最後に書く。
+    await update($, unread, () => true);
+    await update($, items, () => []);
+    await update($, lastError, () => null);
+    await update($, owner, () => sessionId);
+  }
+  if (!(await read($, unread))) return {};
+  let stored: unknown;
+  try {
+    stored = await $.store.get(storeKey(sessionId));
+  } catch (error) {
+    return { failure: reasonOf(error) };
+  }
+  if (Array.isArray(stored)) {
+    await update($, items, (list) => [...(stored as Item[]), ...list]);
+  }
+  await update($, unread, () => false);
+  return { isEmpty: stored === undefined };
+}
 
 // $.store には投稿を待っている項目も残し、待つ間にアプリが終了しても戻るようにする。
 // 保存に失敗しても $.state は書き換わっているので、例外にせず知らせる文を返す。
@@ -80,13 +112,18 @@ function write(
 ): Promise<Written> {
   const written = writing.then(async () => {
     const sessionId = await $.session.id();
+    const { failure, isEmpty } = await load($, sessionId);
     const list = await update($, items, (list) => fn([...list]));
-    await update($, owner, () => sessionId);
-    const key = storeKey(sessionId);
     if (list.length === 0) await update($, bandExpanded, () => false);
+    if (failure !== undefined) {
+      const unsaved = `保存してある一覧を読み込めませんでした。次に読み込めるまで、保存してある項目は表示されず、それまでにアプリを再起動すると、その間の追加や削除は取り消されます：${failure}`;
+      return { list, unsaved };
+    }
+    const key = storeKey(sessionId);
     try {
-      if (list.length === 0) await $.store.delete(key);
-      else await $.store.set(key, list.map(withoutSending));
+      if (list.length === 0) {
+        if (!isEmpty) await $.store.delete(key);
+      } else await $.store.set(key, list.map(withoutSending));
     } catch (error) {
       // 次に保存できれば一覧全体が書かれるので、その後もこの文が誤りにならない書き方にする。
       const unsaved = `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、保存できていない追加や削除は取り消されます：${reasonOf(error)}`;
@@ -98,16 +135,32 @@ function write(
   return written;
 }
 
-function toolResult(done: string, { list, unsaved }: Written) {
-  const lines = [done, describe(list)];
-  if (unsaved !== undefined) lines.push(unsaved);
-  return { result: lines.join("\n") };
+function describeWritten({ list, unsaved }: Written): string {
+  return unsaved === undefined
+    ? describe(list)
+    : `${describe(list)}\n${unsaved}`;
+}
+
+function toolResult(done: string, written: Written) {
+  return { result: `${done}\n${describeWritten(written)}` };
 }
 
 async function showPane($: EngineInterface, list: Item[]): Promise<void> {
   $.ui.status(undefined);
   if (shown(list).length === 0) await $.ui.close({ id: PANE });
   else void $.ui.open({ id: PANE, title: TITLE });
+}
+
+async function sync($: EngineInterface): Promise<Written> {
+  const written = await write($, (list) => list);
+  // /questions やエラーの表示で開いているペインは、一覧が空でも閉じない。
+  if (shown(written.list).length > 0) await showPane($, written.list);
+  return written;
+}
+
+async function current($: EngineInterface): Promise<Written> {
+  if (await read($, unread)) return sync($);
+  return { list: await read($, items) };
 }
 
 async function save(
@@ -303,26 +356,16 @@ export const register: Register = (on) => {
       description: "このセッションの未回答の質問とやることをペインに表示する",
     });
 
-    // このセッションが書いた $.state は、保存に失敗していても $.store より新しい。
-    const sessionId = await $.session.id();
-    if ((await read($, owner)) === sessionId) {
-      const { list, unsaved } = await write($, (list) => list);
-      // /questions やエラーの表示で開いているペインは、一覧が空でも閉じない。
-      if (shown(list).length > 0) await showPane($, list);
-      if (unsaved !== undefined) await report($, unsaved);
-    } else {
-      const stored = await $.store.get(storeKey(sessionId));
-      if (Array.isArray(stored) && stored.length > 0) {
-        await save($, () => stored as Item[]);
-      }
-    }
+    // このセッションが書いた $.state は、保存に失敗していても $.store より新しいので、保存し直す。
+    const { unsaved } = await sync($);
+    if (unsaved !== undefined) await report($, unsaved);
 
     return next(e);
   });
 
   on("command.run", { command: "questions" }, async ($) => {
     await $.ui.open({ id: PANE, title: TITLE });
-    return { text: describe(await read($, items)) };
+    return { text: describeWritten(await current($)) };
   });
 
   on("tool.call", { tool: "mcp__session-questions__items" }, async ($, e) => {
@@ -370,10 +413,10 @@ export const register: Register = (on) => {
     }
 
     if (input.action === "resolve") {
-      const current: Item[] = await read($, items);
-      if (!current.some((one) => one.id === input.id)) {
+      const before = await current($);
+      if (!before.list.some((one) => one.id === input.id)) {
         return {
-          deny: `id ${input.id} の項目はありません。\n${describe(current)}`,
+          deny: `id ${input.id} の項目はありません。\n${describeWritten(before)}`,
         };
       }
       const written = await remove($, input.id ?? "");
@@ -381,7 +424,7 @@ export const register: Register = (on) => {
     }
 
     if (input.action === "list") {
-      return { result: describe(await read($, items)) };
+      return { result: describeWritten(await current($)) };
     }
 
     return { deny: "action は add・resolve・list のどれかです。" };

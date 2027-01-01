@@ -19,6 +19,7 @@ export const TOOL = "mcp__session-questions__items";
 
 // テストで起こす失敗と、途中で変える session id。
 export type Faults = {
+  get?: boolean;
   set?: boolean;
   delete?: boolean;
   close?: boolean;
@@ -42,6 +43,7 @@ export function fakeStore(
 ): Map<string, string> {
   const saved = new Map<string, string>();
   on("store.get", (_, e) => {
+    if (faults.get) return { deny: "read failed" };
     const json = saved.get(e.key);
     return { value: json === undefined ? undefined : JSON.parse(json) };
   });
