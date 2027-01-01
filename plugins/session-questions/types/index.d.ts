@@ -7,9 +7,12 @@ export type Item = {
   body?: string;
   choices?: string[];
   createdAt: string;
-  // 回答の投稿を待っている間だけ $.state で付ける。$.store には書かない。
-  sending?: true;
 };
+
+// 回答の投稿を待っている項目。by は投稿しているモジュールの印。
+export type Sending = { id: string; by: string };
+
+export type Removal = { sessionId: string; id: string };
 
 declare module "claude-code" {
   interface PluginState {
@@ -18,6 +21,8 @@ declare module "claude-code" {
       lastError: string | null;
       owner: string | null;
       unread: boolean;
+      sending: Sending[];
+      removed: Removal[];
       bandExpanded: boolean;
     };
   }
