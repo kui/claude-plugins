@@ -6,7 +6,7 @@ import type {
   RenderSurface,
 } from "claude-code";
 
-import type { Item, ItemKind } from "../types";
+import type { Item, ItemKind, Removal, Sending } from "../types";
 
 const PANE = "session-questions";
 const TITLE = "このセッションの質問";
@@ -39,6 +39,21 @@ const unread = atom(
   false,
 );
 
+// 回答の投稿を待つ間、隠しておく項目。items と分けて持ち、別のセッションへ移って戻っても隠したままにする。
+const sending = atom(
+  { plugin: "session-questions", key: "sending" } as const,
+  [],
+);
+
+// 消したことを、まだ $.store に保存できていない項目。$.store から読み直したときに、もう一度表示しないために使う。
+const removed = atom(
+  { plugin: "session-questions", key: "removed" } as const,
+  [],
+);
+
+// 投稿を待ったままワーカーが起動し直されても $.state は残る。前のモジュールの印を無視して、質問を表示に戻す。
+const INSTANCE = Math.random().toString(36).slice(2);
+
 // $.state はセッションの実行中しか残らず、$.store はアプリを再起動しても残るので、
 // 各セッションの一覧をセッションの id をキーにして $.store にも書いておく。
 function storeKey(sessionId: string): string {
@@ -53,29 +68,33 @@ const KIND_LABEL: Record<ItemKind, string> = {
   todo: "やること",
 };
 
-function shown(list: readonly Item[]): Item[] {
-  return list.filter((one) => !one.sending);
+function shown(list: readonly Item[], waiting: readonly Sending[]): Item[] {
+  return list.filter(
+    (one) => !waiting.some((x) => x.id === one.id && x.by === INSTANCE),
+  );
 }
 
-function describe(list: readonly Item[]): string {
-  const visible = shown(list);
+function describe(visible: readonly Item[]): string {
   if (visible.length === 0) return "未回答の質問とやることはありません。";
   return visible
     .map((one) => `- [${one.id}] (${KIND_LABEL[one.kind]}) ${one.title}`)
     .join("\n");
 }
 
-function withoutSending(one: Item): Item {
-  const copy = { ...one };
-  delete copy.sending;
-  return copy;
-}
-
 // $.store への書き込みが追い越し合うと古い一覧が残るので、書き換えは 1 件ずつ行う。
 let writing: Promise<unknown> = Promise.resolve();
 
-// unsaved は $.store に保存できなかったときに知らせる文。
-type Written = { list: Item[]; unsaved?: string };
+type Change = { add?: Item; remove?: Removal };
+
+// visible は list から投稿を待っている項目を除いたもの。unsaved は $.store に保存できなかったとき、
+// left は別のセッションの保存から項目を消せなかったときに知らせる文。
+type Written = {
+  sessionId: string;
+  list: Item[];
+  visible: Item[];
+  unsaved?: string;
+  left?: string | undefined;
+};
 
 // failure は読み込めなかった理由。isEmpty は、読み込んだ結果、保存した一覧がなかったこと。
 type Loaded = { failure?: string; isEmpty?: boolean };
@@ -89,8 +108,12 @@ function unchanged<T>(value: T): T {
   return value;
 }
 
-// まだ読み込めていなければ、$.store の一覧を items に足し合わせる。
-async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
+// まだ読み込めていなければ、$.store の一覧から gone の項目を除いて items に足し合わせる。
+async function load(
+  $: EngineInterface,
+  sessionId: string,
+  gone: readonly string[],
+): Promise<Loaded> {
   if ((await update($, owner, unchanged)) !== sessionId) {
     // 途中で止まっても読み直せるように、owner を最後に書く。
     await update($, unread, () => true);
@@ -106,7 +129,7 @@ async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
     return { failure: reasonOf(error) };
   }
   if (Array.isArray(stored)) {
-    const saved = stored as Item[];
+    const saved = (stored as Item[]).filter((one) => !gone.includes(one.id));
     // 足したあと unread を戻す前に止まると、読み直しで同じ項目をもう一度足すことになる。
     await update($, items, (list) => [
       ...saved,
@@ -121,96 +144,121 @@ async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
   return { isEmpty: stored === undefined };
 }
 
-// 表示していないセッションの保存から項目を消す。消せなかったら理由を返す。
+async function forgetRemoved(
+  $: EngineInterface,
+  sessionId: string,
+): Promise<void> {
+  await update($, removed, (all) =>
+    all.filter((one) => one.sessionId !== sessionId),
+  );
+}
+
+// 表示していないセッションの保存から、消した項目を除く。除けなかったら知らせる文を返す。
 async function removeStored(
   $: EngineInterface,
   sessionId: string,
-  id: string,
+  gone: readonly string[],
 ): Promise<string | undefined> {
   const key = storeKey(sessionId);
   try {
     const stored: unknown = await $.store.get(key);
-    if (!Array.isArray(stored)) return undefined;
-    const saved = stored as Item[];
-    const rest = saved.filter((one) => one.id !== id);
-    if (rest.length === saved.length) return undefined;
-    if (rest.length === 0) await $.store.delete(key);
-    else await $.store.set(key, rest);
+    if (Array.isArray(stored)) {
+      const saved = stored as Item[];
+      const rest = saved.filter((one) => !gone.includes(one.id));
+      if (rest.length === 0) await $.store.delete(key);
+      else if (rest.length < saved.length) await $.store.set(key, rest);
+    }
   } catch (error) {
-    return reasonOf(error);
+    return `前のセッションの保存から項目を消せませんでした。前のセッションに戻ると、この項目がもう一度表示されることがあります：${reasonOf(error)}`;
   }
+  await forgetRemoved($, sessionId);
   return undefined;
 }
 
-// $.store には投稿を待っている項目も残し、待つ間にアプリが終了しても戻るようにする。
 // 保存に失敗しても $.state は書き換わっているので、例外にせず知らせる文を返す。
-function write(
-  $: EngineInterface,
-  fn: (list: Item[]) => Item[],
-  before?: (sessionId: string) => Promise<void>,
-): Promise<Written> {
+function write($: EngineInterface, change: Change = {}): Promise<Written> {
   const written = writing.then(async () => {
+    const { add, remove } = change;
+    // このあとで失敗しても次の書き換えで消せるように、最初に記録する。
+    const unsavedRemovals = await update($, removed, (all) =>
+      remove ? [...all, remove] : all,
+    );
+    const gone = unsavedRemovals.map((one) => one.id);
     const sessionId = await $.session.id();
-    await before?.(sessionId);
-    const { failure, isEmpty } = await load($, sessionId);
-    const list = await update($, items, (list) => fn([...list]));
+    const left =
+      remove && remove.sessionId !== sessionId
+        ? await removeStored($, remove.sessionId, gone)
+        : undefined;
+    const { failure, isEmpty } = await load($, sessionId, gone);
+    const list = await update($, items, (list) =>
+      [...list, ...(add ? [add] : [])].filter((one) => !gone.includes(one.id)),
+    );
     if (list.length === 0) await update($, bandExpanded, () => false);
+    const visible = shown(list, await update($, sending, unchanged));
+    const result: Written = { sessionId, list, visible, left };
     if (failure !== undefined) {
-      return { list, unsaved: `${UNREAD_MESSAGE}${failure}` };
+      return { ...result, unsaved: `${UNREAD_MESSAGE}${failure}` };
     }
     const key = storeKey(sessionId);
     try {
-      if (list.length === 0) {
-        if (!isEmpty) await $.store.delete(key);
-      } else await $.store.set(key, list.map(withoutSending));
+      // 投稿を待っている項目も保存し、待つ間にアプリが終了しても戻るようにする。
+      if (list.length > 0) await $.store.set(key, list);
+      else if (!isEmpty) await $.store.delete(key);
     } catch (error) {
       // 次に保存できれば一覧全体が書かれるので、その後もこの文が誤りにならない書き方にする。
       const unsaved = `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、保存できていない追加や削除は取り消されます：${reasonOf(error)}`;
-      return { list, unsaved };
+      return { ...result, unsaved };
     }
-    return { list };
+    await forgetRemoved($, sessionId);
+    return result;
   });
   writing = written.catch(() => {});
   return written;
 }
 
-function describeWritten({ list, unsaved }: Written): string {
-  return unsaved === undefined
-    ? describe(list)
-    : `${describe(list)}\n${unsaved}`;
+function problemsOf({ left, unsaved }: Written): string[] {
+  return [left, unsaved].filter((one) => one !== undefined);
+}
+
+function describeWritten(written: Written): string {
+  return [describe(written.visible), ...problemsOf(written)].join("\n");
 }
 
 function toolResult(done: string, written: Written) {
   return { result: `${done}\n${describeWritten(written)}` };
 }
 
-async function showPane($: EngineInterface, list: Item[]): Promise<void> {
+async function showPane(
+  $: EngineInterface,
+  visible: readonly Item[],
+): Promise<void> {
   $.ui.status(undefined);
-  if (shown(list).length === 0) await $.ui.close({ id: PANE });
+  if (visible.length === 0) await $.ui.close({ id: PANE });
   else void $.ui.open({ id: PANE, title: TITLE });
 }
 
 async function sync($: EngineInterface): Promise<Written> {
-  const written = await write($, (list) => list);
+  const written = await write($);
   // /questions やエラーの表示で開いているペインは、一覧が空でも閉じない。
-  if (shown(written.list).length > 0) await showPane($, written.list);
+  if (written.visible.length > 0) await showPane($, written.visible);
   if (written.unsaved !== undefined) await report($, written.unsaved);
   return written;
 }
 
 // session.start が来ないまま session id が変わることもある（/clear など）。
 async function current($: EngineInterface): Promise<Written> {
-  const isOwned = (await read($, owner)) === (await $.session.id());
+  const sessionId = await $.session.id();
+  const isOwned = (await read($, owner)) === sessionId;
   if (!isOwned || (await read($, unread))) return sync($);
-  return { list: await read($, items) };
+  const list = await read($, items);
+  return { sessionId, list, visible: shown(list, await read($, sending)) };
 }
 
-async function save(
-  $: EngineInterface,
-  fn: (list: Item[]) => Item[],
-): Promise<Written> {
-  const written = await write($, fn);
-  await showPane($, written.list);
+async function save($: EngineInterface, change: Change): Promise<Written> {
+  const written = await write($, change);
+  await showPane($, written.visible);
+  // 前のセッションの失敗なので、今のセッションの一覧の上には残さない。
+  if (written.left !== undefined) $.ui.toast(written.left);
   if (written.unsaved !== undefined) await report($, written.unsaved);
   return written;
 }
@@ -225,14 +273,10 @@ function reasonOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function remove($: EngineInterface, id: string): Promise<Written> {
-  return save($, (list) => list.filter((one) => one.id !== id));
-}
-
 // 投稿を待つ間にセッションが変わっていたら、そのセッションの lastError は書き換えない。
 async function finishAnswer(
   $: EngineInterface,
-  sessionId: string | null,
+  sessionId: string,
   problem?: string,
 ): Promise<void> {
   const isSameSession = (await read($, owner)) === sessionId;
@@ -244,25 +288,34 @@ async function finishAnswer(
 
 const MAX_CHOICES = 6;
 
-// 投稿する前に項目に sending を付けて隠すので、投稿が終わる前にもう一度押しても答える項目がない。
-// 項目は投稿できてから消し、投稿できなかったときは sending を外して表示に戻す。
+// 投稿する前に sending に入れて隠すので、投稿が終わる前にもう一度押しても 2 回は投稿されない。
+// 項目は投稿できてから消し、投稿できなかったときは表示に戻す。
 async function answer(
   $: EngineInterface,
+  sessionId: string,
   one: Item,
   choice: string,
 ): Promise<void> {
-  const sessionId = await read($, owner);
-  let claimed = false;
-  // 印を付けても $.store に書く内容は変わらないので、ここでは保存しない。
-  const marked = await update($, items, (list) => {
-    claimed = shown(list).some((x) => x.id === one.id);
-    return list.map((x) => (x.id === one.id ? { ...x, sending: true } : x));
+  let isClaimed = false;
+  const waiting = await update($, sending, (all) => {
+    isClaimed = !all.some((x) => x.id === one.id && x.by === INSTANCE);
+    return isClaimed ? [...all, { id: one.id, by: INSTANCE }] : all;
   });
-  if (!claimed) return;
+  if (!isClaimed) return;
+  const release = () =>
+    update($, sending, (all) =>
+      all.filter((x) => x.id !== one.id || x.by !== INSTANCE),
+    );
+  // 前の投稿が終わる直前に押された場合もあるので、sending に入れてから項目が残っているかを見る。
+  const list = await update($, items, unchanged);
+  if (!list.some((x) => x.id === one.id)) {
+    await release();
+    return;
+  }
 
   let failure: string | undefined;
   try {
-    await showPane($, marked);
+    await showPane($, shown(list, waiting));
     const sent = await $.prompt.submit({
       text: `「${one.title}」への回答：${choice}`,
       asUser: true,
@@ -272,46 +325,34 @@ async function answer(
     failure = reasonOf(error);
   }
 
-  if (failure === undefined) {
-    const problems: string[] = [];
-    try {
-      // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
-      const written = await write(
-        $,
-        (list) => list.filter((x) => x.id !== one.id),
-        async (currentId) => {
-          // 待つ間に session id が変わっていたら、質問は前の id の保存に残っている。
-          if (sessionId === null || sessionId === currentId) return;
-          const left = await removeStored($, sessionId, one.id);
-          if (left === undefined) return;
-          problems.push(
-            `前のセッションの保存から質問を消せませんでした。前のセッションに戻ると、この質問がもう一度表示されます：${left}`,
-          );
-        },
-      );
-      if (written.unsaved !== undefined) problems.push(written.unsaved);
-    } catch (error) {
-      problems.push(
-        `一覧を更新できませんでした。この質問がもう一度表示されることがあります：${reasonOf(error)}`,
-      );
-    }
+  if (failure !== undefined) {
+    await release();
     await finishAnswer(
       $,
       sessionId,
-      problems.length === 0
-        ? undefined
-        : `「${one.title}」への回答は投稿しましたが、${problems.join("\n")}`,
+      `「${one.title}」への回答を投稿できませんでした：${failure}`,
     );
     return;
   }
-  // 印を外しても $.store に書く内容は変わらないので、ここでも保存しない。
-  await update($, items, (list) =>
-    list.map((x) => (x.id === one.id ? withoutSending(x) : x)),
-  );
+
+  let problems: string[];
+  try {
+    // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
+    const written = await write($, { remove: { sessionId, id: one.id } });
+    problems = problemsOf(written);
+    await release();
+  } catch (error) {
+    // 項目は次の書き換えで消えるので、それまで表示に戻らないように sending に残す。
+    problems = [
+      `一覧を更新できませんでした。この質問がもう一度表示されることがあります：${reasonOf(error)}`,
+    ];
+  }
   await finishAnswer(
     $,
     sessionId,
-    `「${one.title}」への回答を投稿できませんでした：${failure}`,
+    problems.length === 0
+      ? undefined
+      : `「${one.title}」への回答は投稿しましたが、${problems.join("\n")}`,
   );
 }
 
@@ -323,6 +364,7 @@ function listView(
     Button,
     Markdown,
   }: Pick<Elements[RenderSurface], "Box" | "Text" | "Button" | "Markdown">,
+  sessionId: string,
   list: readonly Item[],
   error: string | null,
 ) {
@@ -355,7 +397,7 @@ function listView(
                 <Button
                   key={`choice-${one.id}-${i}`}
                   label={choice}
-                  onPress={() => answer($, one, choice)}
+                  onPress={() => answer($, sessionId, one, choice)}
                 >
                   {choice}
                 </Button>
@@ -363,7 +405,7 @@ function listView(
             <Button
               key={`done-${one.id}`}
               label={one.kind === "todo" ? "済んだ" : "回答済み"}
-              onPress={() => remove($, one.id)}
+              onPress={() => save($, { remove: { sessionId, id: one.id } })}
             >
               {one.kind === "todo" ? "済んだ" : "回答済み"}
             </Button>
@@ -372,6 +414,16 @@ function listView(
       ))}
     </Box>
   );
+}
+
+async function visibleItems(
+  $: EngineInterface,
+): Promise<{ sessionId: string; list: Item[] }> {
+  return {
+    // null になるのは一覧が空のときだけで、そのときは sessionId を使うボタンを描かない。
+    sessionId: (await read($, owner)) ?? "",
+    list: shown(await read($, items), await read($, sending)),
+  };
 }
 
 export const register: Register = (on) => {
@@ -481,19 +533,23 @@ export const register: Register = (on) => {
         ...(choices.length > 0 ? { choices: choices as string[] } : {}),
         createdAt: new Date().toISOString(),
       };
-      const written = await save($, (list) => [...list, item]);
+      const written = await save($, { add: item });
       return toolResult(`id ${item.id} で追加しました。`, written);
     }
 
     if (input.action === "resolve") {
       const before = await current($);
-      if (!before.list.some((one) => one.id === input.id)) {
+      const found = before.list.find((one) => one.id === input.id);
+      if (!found) {
         return {
           deny: `id ${input.id} の項目はありません。\n${describeWritten(before)}`,
         };
       }
-      const written = await remove($, input.id ?? "");
-      return toolResult(`id ${input.id} を消しました。`, written);
+      // 順番を待つ間に session id が変わっても、確かめた一覧のセッションから消す。
+      const written = await save($, {
+        remove: { sessionId: before.sessionId, id: found.id },
+      });
+      return toolResult(`id ${found.id} を消しました。`, written);
     }
 
     if (input.action === "list") {
@@ -504,7 +560,7 @@ export const register: Register = (on) => {
   });
 
   on("ui.render", { component: "AbovePrompt" }, async ($, e, next) => {
-    const list = shown(await read($, items));
+    const { sessionId, list } = await visibleItems($);
     if (e.props.hasSurvey || list.length === 0) return next(e);
 
     const ui = $.ui.resolve(e);
@@ -525,13 +581,15 @@ export const register: Register = (on) => {
             onPress={() => update($, bandExpanded, (expanded) => !expanded)}
           />
         </Box>
-        {isExpanded && listView($, ui, list, await read($, lastError))}
+        {isExpanded &&
+          listView($, ui, sessionId, list, await read($, lastError))}
       </Box>
     );
   });
 
   on("ui.render", { component: "Pane", requestId: PANE }, async ($, e) => {
-    const list = shown(await read($, items));
-    return listView($, $.ui.resolve(e), list, await read($, lastError));
+    const { sessionId, list } = await visibleItems($);
+    const error = await read($, lastError);
+    return listView($, $.ui.resolve(e), sessionId, list, error);
   });
 };
