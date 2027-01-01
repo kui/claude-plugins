@@ -107,21 +107,21 @@ GitHub の issue と PR を片付け、レビューし、マージしてよい�
 
 ## 開発
 
-bun のバージョンは `mise.toml` で固定しています。
+bun と Node.js のバージョンは `mise.toml` で固定しています。Node.js は、pr-review のスクリプトが動く下限のバージョンです。
 
 ```
 mise install
 bun install
 ```
 
-| コマンド               | 内容                                                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `bun run ci`           | 下の 5 つをまとめて実行する（CI と同じ）                                                                                 |
-| `bun run format:check` | `bun fmt --check` でフォーマットを確かめる（直すときは `bun run format`）                                                |
-| `bun run lint`         | oxlint                                                                                                                   |
-| `bun run validate`     | `claude plugin validate --strict`。マニフェストとフックのモジュールをチェックする                                        |
-| `bun run typecheck`    | `claude-code` の型定義をダウンロードし、`tsconfig.json`（厳格なオプション付き）のあるプラグインで `bun check` を実行する |
-| `bun run test`         | `hooks/hooks.json` のあるプラグインで `claude plugin test` を実行する                                                    |
+| コマンド               | 内容                                                                                                                                    |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `bun run ci`           | 下の 5 つをまとめて実行する（CI と同じ）                                                                                                |
+| `bun run format:check` | `bun fmt --check` でフォーマットを確かめる（直すときは `bun run format`）                                                               |
+| `bun run lint`         | oxlint                                                                                                                                  |
+| `bun run validate`     | `claude plugin validate --strict`。マニフェストとフックのモジュールをチェックする                                                       |
+| `bun run typecheck`    | `claude-code` の型定義をダウンロードし、`tsconfig.json`（厳格なオプション付き）のあるプラグインで `bun check` を実行する                |
+| `bun run test`         | `hooks/hooks.json` のあるプラグインで `claude plugin test` を実行し、`plugins/*/tests/` の下の `*.test.mts` を `node --test` で実行する |
 
 `claude` は devDependencies に入れたバージョンを使います。プラグインが想定する Claude Code のバージョンは、各 `plugin.json` の `engines["claude-code"]` に書きます。
 
