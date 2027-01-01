@@ -16,7 +16,20 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 ## 0. 準備
 
 - 対象の PR の head から、自分専用の worktree をスクラッチパッドに作る（`git worktree add --detach <dir> origin/<branch>`）。子セッションや自分の作業ツリーでは実行しない。終わったら `git worktree remove --force <dir>` で消す。
-- 依存を入れる：`npm ci --ignore-scripts`。Stryker は `npm install --no-save @stryker-mutator/core@<版> <ランナー>@<版>` で入れ、`package.json` を変えない。版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
+- 対象のリポジトリの lockfile に合うコマンドで、依存を入れてから Stryker を入れる。`<Stryker>` は `@stryker-mutator/core@<版> <ランナー>@<版>` で、版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
+
+  | lockfile            | 依存                                              | Stryker                                        |
+  | ------------------- | ------------------------------------------------- | ---------------------------------------------- |
+  | `package-lock.json` | `npm ci --ignore-scripts`                         | `npm install --no-save <Stryker>`              |
+  | `bun.lock`          | `bun install --frozen-lockfile --ignore-scripts`  | `bun add --no-save --ignore-scripts <Stryker>` |
+  | `pnpm-lock.yaml`    | `pnpm install --frozen-lockfile --ignore-scripts` | `pnpm add -D --ignore-scripts <Stryker>`       |
+
+  pnpm か、bun の isolated（`node_modules/.bun` がある）のときは、次の点に注意する。
+
+  - `npm install --no-save` は、どちらの `node_modules` でもエラーで止まるので使わない。
+  - Stryker がランナーを自動で見つけられず、`Cannot find TestRunner plugin` で止まる。Stryker の設定に `"plugins": ["@stryker-mutator/<ランナー>"]` を書く（[公式の説明](https://stryker-mutator.io/docs/stryker-js/troubleshooting/)）。
+  - `pnpm add` には `--no-save` がなく、`package.json` と `pnpm-lock.yaml` が変わる。この worktree は消すので、そのままにしてコミットしない。workspace のルートで `ERR_PNPM_ADDING_TO_ROOT` になったら（pnpm 9 など）、`-w` を付ける。
+
 - worktree の `mise.toml` が信頼されず `node`・`npx` が mise のエラーで止まったら、そのコマンドの間だけ環境変数 `MISE_TRUSTED_CONFIG_PATHS` に worktree のパスを入れて実行する（`mise trust` で設定を書き換えない）。テストが実行されずに「失敗」と数えられることがあるので、必ず先にベースライン（書き換えなし）が成功することを確かめる。
 - `stryker-diff.mts` と `test-matrix.mts` は Node.js 22.18 以上で実行する。対象のリポジトリの `mise.toml` などが古い Node.js を選ぶと、`Unknown file extension ".mts"` で止まるので、22.18 以上の `node` の絶対パスで実行する。`stryker-diff.mts` は Stryker も同じ `node` で動かすので、テストがその版で成功することも確かめる。
 - TypeScript 7 のリポジトリでは、Stryker が tsconfig を書き換える前処理が `ts.parseConfigFileTextToJson is not a function` で止まる（`typescript` 7 のパッケージに JS の API が無いため）。設定に `"tsconfigFile": "no-such-tsconfig.json"` のような存在しないファイル名を入れて、前処理を止める。
@@ -131,8 +144,29 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 - ユニットテストで残った書き換えだけを確かめるときは、上の 1（`stryker-diff.mts` で書き換えを作る）を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。ユニットテストが workerd で動くリポジトリでは、レポートが全件 `Survived` なので `--survived` で絞れない。全件を当てた結果と、ユニットテストの `matrix.json` の両方で `survived` のものを、残った書き換えとする。
 - テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。ビルドのコマンドが型検査も実行するなら、型検査は外す。型エラーになった書き換えが、テストを実行しないまま `error` になる。
 - `--fully-parallel` を付けると、1 つのファイルの中のテストも並列に実行されて速くなる。順番に依存するテストがあるファイルには付けない。
-- 1 件ごとにブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞る。
+- 1 件ごとに Playwright とブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、下の「Playwright の実行を速くする」を使う。それでも長いときだけ、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞り、確かめていない書き換えの範囲を報告に書く。
 - 結果の読み方は、上の workerd の場合と同じ。ただし `beforeAll` の失敗は `error` にならず、その describe の最初のテストが検出したことになる。`test.describe.serial` の中で失敗したときも同じで、後ろのテストは実行されない。実行されなかったテストは、`detectsNothing` と `subsumed` に出ても無駄なテストとは限らない。
+
+#### Playwright の実行を速くする
+
+次の 1〜3 は、組み合わせて使える。Windows の小さなプロジェクト（テスト 6 件）で計ると、1 と 2 で 1 件あたり 3.1 秒が 1.5 秒になり、テストが 5 件失敗する書き換えは、3 も使うと 7.3 秒が 2.5 秒になった。
+
+1. コマンドの `npx playwright test` を `node node_modules/@playwright/test/cli.js test` にする。
+2. ブラウザーを起動したままにして、環境変数 [`PW_TEST_CONNECT_WS_ENDPOINT`](https://playwright.dev/docs/docker#remote-connection) でつなぐ。次のコマンドを worktree の直下でバックグラウンドで実行し、表示された `ws://` の URL を、`test-matrix.mts` を実行するときの `PW_TEST_CONNECT_WS_ENDPOINT` に入れる。終わったらこのプロセスを止める。
+
+   ```bash
+   node --input-type=module -e 'import os from "node:os"; import { chromium } from "@playwright/test"; os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); const server = await chromium.launchServer({ channel: "chromium" }); console.log(server.wsEndpoint());'
+   ```
+
+   - `test-matrix.mts` が下げる優先度は、別に起動したこのブラウザーには届かないので、上のコマンドの中で下げている。Windows で `channel: "chromium"` なら、それでもレンダラーの優先度は Normal に戻るので、「Playwright のテストで確かめるとき」の 2 と同じく、テストのコマンドに `--workers=25%` も付ける。
+   - つなぐと、Playwright の設定の `channel`・`headless`・`launchOptions` は使われない。同じ値を [`launchServer`](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-server) に渡す（設定に `channel` がなければ `channel` を消す）。
+   - 使えるのは、`page`・`context`・`browser` のフィクスチャを使い、ブラウザーが 1 種類のテストだけ。拡張機能のテストのように `launchPersistentContext` や `launch` を自分で呼ぶものは、つながらずに毎回起動する。
+   - ソースは実行のたびにバンドルかビルドをし直す（上のコマンドのまま）。ブラウザーと一緒に開発サーバーなどを起動したままにすると、前の書き換えの成果物を読むことがある。
+   - ページとコンテキストはテストごとに作り直されるので、Cookie やストレージは次の書き換えに残らない。無限ループになった書き換えのページも、そのテストが終わると閉じる。ブラウザーのプロセスは共有するので、落ちるとそのあとの書き換えがすべて `killed` になる。`test-matrix.mts` が終わったら、同じ環境変数のまま書き換えなしのテストを 1 回実行し、成功することを確かめる。失敗したら、ブラウザーを起動し直して最初からやり直す。
+
+3. 無駄なテストの判定（`detectsNothing`・`subsumed`）が要らないとき（`--survived` で実行するときなど）は、テストのコマンドに `-x` を付け、最初の失敗で止める。Playwright は[テストが失敗するたびにワーカーを起動し直す](https://playwright.dev/docs/test-parallel#worker-processes)ので、多くのテストが失敗する書き換えで効く。`killedBy` には、止まるまでに失敗したテストしか入らない。
+
+worktree を分けて並行に実行するときは、worktree ごとに別のファイルを `stryker-diff.mts` に渡し、テスト用のサーバー（`webServer` など）のポートも worktree ごとに変える。同じポートだと、片方がサーバーを起動できずに失敗する。[`reuseExistingServer`](https://playwright.dev/docs/test-webserver) が `true` なら、失敗せずに別の worktree のサーバーにつながり、別の書き換えの結果が混ざる。設定がポートを環境変数で受け取らないなら、その worktree の設定ファイルを書き換える（コミットしない）。
 
 ### mod のテスト（`claude plugin test`）のとき
 
@@ -140,7 +174,7 @@ Stryker には `claude plugin test` のランナーがない。command ランナ
 
 mod のテストはソースを `import` せずにプラグインごと読み込むので、テストがファイル名を参照していなくても「1. 対象を決める」の対象から外さない。
 
-1. 依存は対象のリポジトリの方法で入れる（bun を使うリポジトリなら `bun install --frozen-lockfile`）。「0. 準備」の `npm ci --ignore-scripts` は使わない。`--ignore-scripts` を付けた npm の導入では `claude` の本体が入らない。そのあと `npm install --no-save @stryker-mutator/core@<版>` で Stryker を入れる（ランナーは要らない）。
+1. 依存は「0. 準備」の表のコマンドから `--ignore-scripts` を外して入れる（bun なら `bun install --frozen-lockfile`）。npm では、付けると `claude` の本体が入らない。そのあと Stryker を、表のコマンドのまま `@stryker-mutator/core@<版>` だけ入れる（ランナーは要らない）。
 2. 「Playwright のテストで確かめるとき」の 1 の設定を `--config` で渡して、`stryker-diff.mts` を実行する（`--report` は省いてよい）。
 3. `test-matrix.mts` を実行する。テストのコマンドは、対象のリポジトリが固定した版の `claude` を呼ぶもの（`bun run claude` など）にする。
 
