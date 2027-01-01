@@ -209,7 +209,13 @@ test("読み込んだ一覧を足したあとに止まっても、読み直し�
   hookSession(on);
   const saved = fakeStore(on);
   hookToast(on);
-  saved.set("items:s1", savedList("old", "OLD"));
+  const old = ["OLD1", "OLD2"].map((title) => ({
+    id: title,
+    kind: "question",
+    title,
+    createdAt: "2026-12-02",
+  }));
+  saved.set("items:s1", JSON.stringify(old));
   let isStopped = false;
   on("state.set", (_, e, next) => {
     const { key, value } = e as unknown as { key: string; value: unknown };
@@ -223,7 +229,7 @@ test("読み込んだ一覧を足したあとに止まっても、読み直し�
   await add($, { title: "NEW" });
 
   expect(isStopped).toBe(true);
-  expect(savedTitles(saved)).toEqual(["OLD", "NEW"]);
+  expect(savedTitles(saved)).toEqual(["OLD1", "OLD2", "NEW"]);
 });
 
 // 一覧を見る 3 つの操作。resolve は一覧にない id を渡す。
