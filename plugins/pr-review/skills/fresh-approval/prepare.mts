@@ -8,6 +8,7 @@ type IssueRef = { number: number; url: string };
 type PullRequest = {
   headRefOid: string;
   baseRefName: string;
+  body: string;
   closingIssuesReferences: IssueRef[];
 };
 
@@ -86,36 +87,56 @@ function readRecords(
     const number = Number(issue);
     if (!issueNumbers.includes(number))
       fail(
-        `--record の issue ${number} は、PR ${opts.pr} が閉じる issue にない`,
+        `--record の issue ${number} は、PR ${opts.pr} が閉じる issue にも、PR の説明に「Refs #${number}」と書いた issue にもない`,
       );
     return { number, text: readFileSync(file, "utf8").trim() };
   });
 }
 
-function issuesDocument(refs: IssueRef[]): string {
-  const records = readRecords(refs.map((r) => r.number));
-  if (refs.length === 0) {
+function issuesDocument({
+  body: description,
+  closingIssuesReferences: closing,
+}: PullRequest): string {
+  const closingNumbers = closing.map((r) => r.number);
+  const partialNumbers = [
+    ...new Set(
+      [...description.matchAll(/\bRefs #(\d+)/g)].map((m) => Number(m[1])),
+    ),
+  ].filter((number) => !closingNumbers.includes(number));
+  const records = readRecords([...closingNumbers, ...partialNumbers]);
+  const recordsOf = (number: number) =>
+    records
+      .filter((r) => r.number === number)
+      .map((r) => `\n## この issue への記録\n\n${r.text}\n`);
+
+  const sections = closing.map(({ number, url }) => {
+    const { title, body } = viewIssue(url);
+    return `# issue ${number}: ${title}\n\n${body.trim()}\n${recordsOf(number).join("")}`;
+  });
+  for (const number of partialNumbers) {
+    const added = recordsOf(number);
+    if (added.length === 0) continue;
     if (!opts.requirements)
       fail(
-        `PR ${opts.pr} には閉じる issue がない。--requirements で要件を渡す`,
+        `issue ${number} は一部の手順だけを直すので、--requirements で担当した手順も渡す`,
       );
-    return `# この変更に求められていること\n\n${readFileSync(opts.requirements, "utf8").trim()}\n`;
+    // 本文を入れると、残した手順まで「直っていない」と判定される
+    const { title } = viewIssue(String(number));
+    sections.push(
+      `# issue ${number}: ${title}（一部の手順だけ）\n${added.join("")}`,
+    );
   }
   if (opts.requirements)
-    fail(
-      `PR ${opts.pr} には閉じる issue があるので、--requirements は使わない`,
+    sections.push(
+      `# この変更に求められていること\n\n${readFileSync(opts.requirements, "utf8").trim()}\n`,
     );
-  return refs
-    .map(({ number, url }) => {
-      const { title, body }: { title: string; body: string } = JSON.parse(
-        run("gh", "issue", "view", url, "--json", "title,body"),
-      );
-      const added = records
-        .filter((r) => r.number === number)
-        .map((r) => `\n## この issue への記録\n\n${r.text}\n`);
-      return `# issue ${number}: ${title}\n\n${body.trim()}\n${added.join("")}`;
-    })
-    .join("\n");
+  if (sections.length === 0)
+    fail(`PR ${opts.pr} には閉じる issue がない。--requirements で要件を渡す`);
+  return sections.join("\n");
+}
+
+function viewIssue(issue: string): { title: string; body: string } {
+  return JSON.parse(run("gh", "issue", "view", issue, "--json", "title,body"));
 }
 
 const repo = run("git", "rev-parse", "--show-toplevel").trim();
@@ -127,10 +148,10 @@ const pr: PullRequest = JSON.parse(
     "view",
     opts.pr,
     "--json",
-    "headRefOid,baseRefName,closingIssuesReferences",
+    "headRefOid,baseRefName,body,closingIssuesReferences",
   ),
 );
-const issues = issuesDocument(pr.closingIssuesReferences);
+const issues = issuesDocument(pr);
 const diff = run("gh", "pr", "diff", opts.pr);
 
 const head = fetchCommit(`refs/pull/${opts.pr}/head`);

@@ -149,7 +149,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - ユーザーが着手も頼んだら、切り離した新しいセッション（`start_session` のあと同じターンで `detach_session`）で直させる。ブリーフには、「子セッションへのブリーフ」の節の項目に加えて、次を書く。
   - 方針を記録したコメントの URL（コメントしなかったときは、方針そのもの）。
   - 触るファイルが未マージの PR と重なるなら、その PR の上に Stacked PR として積むこと。積んだあとで下の PR のコミットが増えたら、「候補の選び方」の節のとおり、このセッションから知らせる。
-  - PR を作ったら、`pr-review:review-by-change` でレビューと指摘の修正、`pr-review:fresh-approval` まで行うこと。`pr-review:fresh-approval` には、決まった方針を `--record` で渡す（`Refs #…` にした issue の方針は、`pr-review:fresh-approval` の手順 1 の `Refs` の項目に従って渡す）。
+  - PR を作ったら、`pr-review:review-by-change` でレビューと指摘の修正、`pr-review:fresh-approval` まで行うこと。`pr-review:fresh-approval` には、決まった方針を `--record` で渡す（`Refs #…` にした issue では、担当した手順も `--requirements` で渡す）。
 
 ## 対象の issue に手順が残ったら
 
