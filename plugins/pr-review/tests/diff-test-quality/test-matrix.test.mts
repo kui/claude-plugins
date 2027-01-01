@@ -183,7 +183,7 @@ console.log("ok 5 - skipped # SKIP");
 const failed = names.some((name) => !tests[name]);
 if (failed) console.log("not ok 6 - a.test.mjs");
 if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify({
-  testResults: [{ name: "a.test.mjs", assertionResults: names.map((title) => ({
+  testResults: [{ name: fs.realpathSync.native("test.mjs"), assertionResults: names.map((title) => ({
     ancestorTitles: [], title, status: tests[title] ? "passed" : "failed",
   })) }],
 }));
@@ -247,6 +247,25 @@ test("書き換えを 1 件ずつ当て直して表を作り、ソースを元�
   ]);
   for (const [name, source] of Object.entries(sources))
     assert.equal(fs.readFileSync(path.join(root, name), "utf8"), source);
+});
+
+test("--root を省略すると、今のフォルダーのソースに当て直す", (t) => {
+  const cwd = project(t, { "report.json": JSON.stringify(rerunReport()) });
+  const args = ["--report", "report.json", "--out", "out.json"];
+  const command = ["--", nodeCommand("test.mjs")];
+  const { status, stderr } = runScript(
+    "test-matrix.mts",
+    [...args, ...command],
+    {},
+    cwd,
+  );
+  assert.equal(status, 0, stderr);
+  const output: Output = JSON.parse(
+    fs.readFileSync(path.join(cwd, "out.json"), "utf8"),
+  );
+  assert.deepEqual(output.results.find((r) => r.id === "minus")?.killedBy, [
+    "adds",
+  ]);
 });
 
 test("--survived は残った書き換えだけを、--all は無視したもの以外の全部を当て直す", (t) => {
@@ -314,9 +333,10 @@ test("書き換える前のテストが失敗するか、ソースがレポー�
   const silent = { "test.mjs": "" };
   const changed = { "both.mjs": `${sources["both.mjs"]}// changed\n` };
   for (const [files, message] of [
-    [failing, /baseline run must pass/],
+    [failing, /^baseline run must pass/],
     [silent, /baseline run must pass/],
-    [changed, /both\.mjs differs from the source/],
+    [changed, /^both\.mjs differs from the source/],
+    [{ ...failing, ...changed }, /^baseline run must pass/],
   ] as const) {
     const { status, stderr, output } = runMatrix(
       project(t, files),
@@ -327,4 +347,238 @@ test("書き換える前のテストが失敗するか、ソースがレポー�
     assert.match(stderr, message);
     assert.equal(output, undefined);
   }
+});
+
+// 実行のたびに、渡された番号と、ソースが書き換わっているかを runs.log に残す。
+const loggingScript = `import fs from "node:fs";
+const sources = Object.entries(${JSON.stringify(sources)});
+const mutated = sources.some(([name, source]) => fs.readFileSync(name, "utf8") !== source);
+fs.appendFileSync("runs.log", process.env.TEST_MATRIX_INDEX + " " + mutated + "\\n");
+`;
+const logged = (root: string) => {
+  const file = path.join(root, "runs.log");
+  return fs.existsSync(file)
+    ? fs.readFileSync(file, "utf8").split("\n").filter(Boolean)
+    : [];
+};
+const wait = (ms: number) =>
+  `await new Promise((resolve) => setTimeout(resolve, ${ms}));\n`;
+const imports = `import "./log.mjs";\n`;
+
+function assertRestored(root: string): void {
+  for (const [name, source] of Object.entries(sources))
+    assert.equal(fs.readFileSync(path.join(root, name), "utf8"), source);
+}
+
+test("1 ファイルの書き換えも複数の --root に分担し、1 つのときと同じ結果にまとめる", (t) => {
+  const input = report(
+    mutantsIn("add.mjs", marked.add, [
+      { id: "minus", replacement: "a - b" },
+      { id: "one", replacement: "1" },
+      { id: "loop", replacement: "a + b", status: "Timeout" },
+      { id: "zero", replacement: "0" },
+      { id: "broken", replacement: "a +" },
+      { id: "swap", replacement: "b + a" },
+    ]),
+  );
+  const command = ["--", nodeCommand("test.mjs")];
+  const single = runMatrix(project(t), input, command).output;
+  assert.deepEqual(statuses(single), [
+    ["minus", "killed", ["adds"]],
+    ["one", "killed", ["adds", "adds zero"]],
+    ["loop", "timeout", []],
+    ["zero", "killed", ["adds"]],
+    ["broken", "error", []],
+    ["swap", "survived", []],
+  ]);
+
+  // 1 つ目を遅くして、終わる順番をレポートの順番と変える。
+  const slow = project(t, {
+    "log.mjs": loggingScript,
+    "test.mjs": `${imports}${testScript}${wait(1000)}`,
+  });
+  const fast = project(t, {
+    "log.mjs": loggingScript,
+    "test.mjs": imports + testScript,
+  });
+  const { stderr, output } = runMatrix(slow, input, [
+    "--root",
+    fast,
+    ...command,
+  ]);
+  assert.deepEqual(output, single, stderr);
+  for (const [i, root] of [slow, fast].entries()) {
+    const runs = logged(root);
+    assert.equal(runs[0], `${i} false`);
+    assert.ok(runs.length > 1, `${root} ran no mutants`);
+    assert.ok(runs.slice(1).every((run) => run === `${i} true`));
+    assertRestored(root);
+  }
+});
+
+test("--json は --root ごとのパスから読み、同じファイルになるパスは断る", (t) => {
+  const links = tempDir(t);
+  // vitest と同じくレポートには実パスが入るので、リンク越しでもテストの名前がそろうことも確かめる。
+  const linked = (name: string) => {
+    const link = path.join(links, name);
+    fs.symlinkSync(project(t), link, "junction");
+    return link;
+  };
+  const roots = [linked("a"), linked("b")] as const;
+  const json = (file: string) => [
+    "--root",
+    roots[1],
+    "--json",
+    file,
+    "--",
+    nodeCommand("test.mjs", "results.json"),
+  ];
+  const { stderr, output } = runMatrix(
+    roots[0],
+    rerunReport(),
+    json("results.json"),
+  );
+  assert.deepEqual(
+    statuses(output)?.map(([id, status]) => [id, status]),
+    [
+      ["or", "survived"],
+      ["loop", "timeout"],
+      ["minus", "killed"],
+      ["broken", "error"],
+    ],
+    stderr,
+  );
+
+  const shared = path.join(roots[0], "results.json");
+  const refused = runMatrix(roots[0], rerunReport(), json(shared));
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /--json must be a path inside each --root/);
+});
+
+test("同じディレクトリを指す --root を 2 回渡すと、リンク越しでも断る", (t) => {
+  const root = project(t, {
+    "log.mjs": loggingScript,
+    "test.mjs": imports + testScript,
+  });
+  const link = path.join(tempDir(t), "link");
+  fs.symlinkSync(root, link, "junction");
+  for (const second of [root, link]) {
+    const { status, stderr } = runMatrix(root, rerunReport(), [
+      "--root",
+      second,
+      "--",
+      nodeCommand("test.mjs"),
+    ]);
+    assert.equal(status, 1);
+    assert.match(stderr, /must be a different directory/);
+  }
+  assert.deepEqual(logged(root), []);
+});
+
+test("使えない --root が 1 つでもあれば、どれかを示して、書き換えを当てずに失敗にする", (t) => {
+  const logging = {
+    "log.mjs": loggingScript,
+    "test.mjs": imports + testScript,
+  };
+  const lessTests = testScript.replace('"adds zero": add(0, 0) === 0,', "");
+  const moreTests = testScript.replace(
+    "const tests = {",
+    'const tests = { "extra": true,',
+  );
+  for (const [files, message, baselines] of [
+    [
+      { "both.mjs": `${sources["both.mjs"]}// changed\n` },
+      /both\.mjs differs from the source/,
+      0,
+    ],
+    [
+      { "test.mjs": `${imports}${testScript}\nprocess.exitCode = 1;` },
+      /baseline run must pass/,
+      1,
+    ],
+    [
+      { "test.mjs": imports + lessTests },
+      /different tests \(.*\): adds zero/,
+      1,
+    ],
+    [{ "test.mjs": imports + moreTests }, /different tests \(.*\): extra/, 1],
+  ] as const) {
+    const good = project(t, logging);
+    const bad = project(t, { ...logging, ...files });
+    const { status, stderr, output } = runMatrix(good, rerunReport(), [
+      "--root",
+      bad,
+      "--",
+      nodeCommand("test.mjs"),
+    ]);
+    assert.equal(status, 1);
+    assert.match(stderr, message);
+    assert.ok(stderr.includes(bad), stderr);
+    assert.equal(output, undefined);
+    assert.equal(logged(good).length, baselines);
+    assert.equal(logged(bad).length, baselines);
+  }
+});
+
+test("同じ名前のテストの件数が --root で違うときも、書き換えを当てずに失敗にする", (t) => {
+  const logging = { "log.mjs": loggingScript };
+  const once = project(t, { ...logging, "test.mjs": imports + testScript });
+  const twice = project(t, {
+    ...logging,
+    "test.mjs": `${imports}${testScript}\nconsole.log("ok 7 - adds");`,
+  });
+  for (const [first, second] of [
+    [once, twice],
+    [twice, once],
+  ] as const) {
+    const { status, stderr, output } = runMatrix(first, rerunReport(), [
+      "--root",
+      second,
+      "--",
+      nodeCommand("test.mjs"),
+    ]);
+    assert.equal(status, 1);
+    assert.match(stderr, /different tests \(.*\): adds$/m);
+    assert.equal(output, undefined);
+  }
+  for (const root of [once, twice]) assert.equal(logged(root).length, 2);
+});
+
+test("途中で失敗したら、ほかの --root で実行中のソースも元に戻してから終わる", (t) => {
+  // 書き換えを当てたときだけ、まだ確かめていない add.mjs を変えるテスト。
+  const breaking = project(t, {
+    "test.mjs": `${testScript}
+if (!both(true, true, true)) fs.appendFileSync("add.mjs", "// changed\\n");
+`,
+  });
+  const slow = project(t, {
+    "log.mjs": loggingScript,
+    "test.mjs": `${imports}${testScript}
+if (both(true, false, true)) ${wait(1500)}`,
+  });
+  const input = report({
+    ...mutantsIn("both.mjs", marked.and, [
+      { id: "false", replacement: "false" },
+      { id: "true", replacement: "true" },
+    ]),
+    ...mutantsIn("add.mjs", marked.add, [
+      { id: "minus", replacement: "a - b" },
+      { id: "zero", replacement: "0" },
+    ]),
+  });
+  const { status, stderr, output } = runMatrix(breaking, input, [
+    "--root",
+    slow,
+    "--",
+    nodeCommand("test.mjs"),
+  ]);
+  assert.equal(status, 1);
+  assert.ok(stderr.startsWith(`${breaking}: add.mjs differs`), stderr);
+  assert.equal(output, undefined);
+  assert.equal(
+    fs.readFileSync(path.join(breaking, "both.mjs"), "utf8"),
+    sources["both.mjs"],
+  );
+  assert.deepEqual(logged(slow), ["1 false", "1 true"]);
+  assertRestored(slow);
 });

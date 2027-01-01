@@ -89,10 +89,21 @@ function parseClaudeTest(text: string): TestResult[] {
   return tests;
 }
 
+// root がリンク越しでも、vitest はテストファイルを実パスで書く。
+// コンテナの中で実行したテストのファイルは、ここにはないので、書かれたパスのまま使う。
+function relativePath(root: string, file: string): string {
+  try {
+    const { native } = fs.realpathSync;
+    return path.relative(native(root), native(file));
+  } catch {
+    return path.relative(root, file);
+  }
+}
+
 // vitest と jest の JSON レポートは同じ形をしている。
 function parseVitest(root: string, report: JsonReport): TestResult[] {
   return report.testResults.flatMap((f) => {
-    const file = path.relative(root, f.name).replaceAll("\\", "/");
+    const file = relativePath(root, f.name).replaceAll("\\", "/");
     return f.assertionResults.map((a) => {
       const name = [...a.ancestorTitles, a.title].join(" > ");
       return {
@@ -156,17 +167,20 @@ export async function runTests({
   root,
   json,
   timeoutMs,
+  env = {},
 }: {
   command: string;
   root: string;
   json: string | undefined;
   timeoutMs: number;
+  env?: NodeJS.ProcessEnv;
 }): Promise<TestRun> {
   const jsonFile = json && path.resolve(root, json);
   if (jsonFile) fs.rmSync(jsonFile, { force: true });
   lowerPriority();
   const child = spawn(command, {
     cwd: root,
+    env: { ...process.env, ...env },
     shell: true,
     detached: process.platform !== "win32",
     stdio: ["ignore", jsonFile ? "ignore" : "pipe", "ignore"],
