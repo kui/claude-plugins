@@ -205,7 +205,7 @@ test("vitest と jest の JSON レポートを読む", async (t) => {
   ]);
 });
 
-test("ディレクトリがリンク越しでも、テストファイルの名前はその中の相対パスにする", async (t) => {
+test("テストファイルの名前は、リンク越しでもファイルがなくても、ディレクトリからの相対パスにする", async (t) => {
   const real = fs.realpathSync.native(
     tempDir(t, {
       "a.test.ts": "",
@@ -215,11 +215,17 @@ fs.copyFileSync("fixture.json", "report.json");`,
   );
   const link = path.join(tempDir(t), "link");
   fs.symlinkSync(real, link, "junction");
-  for (const named of [real, link]) {
+  // コンテナの中のパスのように、このマシンにないファイルでも読める。
+  const missing = "/app/test/b.test.ts";
+  for (const [name, file] of [
+    [path.join(real, "a.test.ts"), "a.test.ts"],
+    [path.join(link, "a.test.ts"), "a.test.ts"],
+    [missing, path.relative(link, missing).replaceAll("\\", "/")],
+  ] as const) {
     const report = {
       testResults: [
         {
-          name: path.join(named, "a.test.ts"),
+          name,
           assertionResults: [
             { ancestorTitles: [], title: "top", status: "passed" },
           ],
@@ -235,7 +241,7 @@ fs.copyFileSync("fixture.json", "report.json");`,
     });
     assert.deepEqual(
       tests.map((test) => test.label),
-      ["a.test.ts > top"],
+      [`${file} > top`],
     );
   }
 });
