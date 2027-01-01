@@ -249,7 +249,7 @@ test("投稿のあとの書き換えが例外で終わったら、エラーを�
 
   expect(toasts).toHaveLength(1);
   expect(toasts[0]).toMatch(
-    /^「Q」への回答は投稿しましたが、一覧を更新できませんでした：.*no session/,
+    /^「Q」への回答は投稿しましたが、一覧を更新できませんでした。この質問がもう一度表示されることがあります：.*no session/,
   );
   expect(await errorIn(ui)).toBe(toasts[0]);
 });

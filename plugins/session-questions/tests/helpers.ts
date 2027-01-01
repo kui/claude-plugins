@@ -22,6 +22,12 @@ export type Faults = {
   get?: boolean;
   set?: boolean;
   delete?: boolean;
+  // 読み書きの失敗を、このキーだけで起こす。
+  key?: string;
+  // 読み込んだ値を返すのを、これが終わるまで遅らせる。
+  getGate?: Promise<void>;
+  // 書き込みを、これが終わるまで遅らせる。
+  setGate?: Promise<void>;
   close?: boolean;
   sessionId?: string;
   sessionIdFails?: boolean;
@@ -42,26 +48,33 @@ export function fakeStore(
   faults: Faults = {},
 ): Map<string, string> {
   const saved = new Map<string, string>();
-  on("store.get", (_, e) => {
-    if (faults.get) return { deny: "read failed" };
+  const fails = (method: "get" | "set" | "delete", key: string): boolean =>
+    faults[method] === true && (faults.key ?? key) === key;
+  on("store.get", async (_, e) => {
+    if (fails("get", e.key)) return { deny: "read failed" };
     const json = saved.get(e.key);
+    await faults.getGate;
     return { value: json === undefined ? undefined : JSON.parse(json) };
   });
-  on("store.set", (_, e) => {
-    if (faults.set) return { deny: "disk full" };
+  on("store.set", async (_, e) => {
+    if (fails("set", e.key)) return { deny: "disk full" };
+    await faults.setGate;
     saved.set(e.key, JSON.stringify(e.value));
     return { value: undefined };
   });
   on("store.delete", (_, e) => {
-    if (faults.delete) return { deny: "disk full" };
+    if (fails("delete", e.key)) return { deny: "disk full" };
     saved.delete(e.key);
     return { value: undefined };
   });
   return saved;
 }
 
-export function savedTitles(saved: Map<string, string>): string[] | undefined {
-  const json = saved.get("items:s1");
+export function savedTitles(
+  saved: Map<string, string>,
+  sessionId = "s1",
+): string[] | undefined {
+  const json = saved.get(`items:${sessionId}`);
   if (json === undefined) return undefined;
   return (JSON.parse(json) as { title: string }[]).map((one) => one.title);
 }

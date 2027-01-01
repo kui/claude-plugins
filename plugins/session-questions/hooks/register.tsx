@@ -83,16 +83,22 @@ type Loaded = { failure?: string; isEmpty?: boolean };
 const UNREAD_MESSAGE =
   "保存してある一覧を読み込めませんでした。次に読み込めるまで、保存してある項目は表示されず、それまでにアプリを再起動すると、その間の追加や削除は取り消されます：";
 
+// 1 つのフックの中の read は、順番を待ったあとでも、最初の read のときの値を返す。
+// 今の値が要るところでは、古ければ読み直す update にこれを渡して読む。
+function unchanged<T>(value: T): T {
+  return value;
+}
+
 // まだ読み込めていなければ、$.store の一覧を items に足し合わせる。
 async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
-  if ((await read($, owner)) !== sessionId) {
+  if ((await update($, owner, unchanged)) !== sessionId) {
     // 途中で止まっても読み直せるように、owner を最後に書く。
     await update($, unread, () => true);
     await update($, items, () => []);
     await update($, lastError, () => null);
     await update($, owner, () => sessionId);
   }
-  if (!(await read($, unread))) return {};
+  if (!(await update($, unread, unchanged))) return {};
   let stored: unknown;
   try {
     stored = await $.store.get(storeKey(sessionId));
@@ -115,14 +121,37 @@ async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
   return { isEmpty: stored === undefined };
 }
 
+// 表示していないセッションの保存から項目を消す。消せなかったら理由を返す。
+async function removeStored(
+  $: EngineInterface,
+  sessionId: string,
+  id: string,
+): Promise<string | undefined> {
+  const key = storeKey(sessionId);
+  try {
+    const stored: unknown = await $.store.get(key);
+    if (!Array.isArray(stored)) return undefined;
+    const saved = stored as Item[];
+    const rest = saved.filter((one) => one.id !== id);
+    if (rest.length === saved.length) return undefined;
+    if (rest.length === 0) await $.store.delete(key);
+    else await $.store.set(key, rest);
+  } catch (error) {
+    return reasonOf(error);
+  }
+  return undefined;
+}
+
 // $.store には投稿を待っている項目も残し、待つ間にアプリが終了しても戻るようにする。
 // 保存に失敗しても $.state は書き換わっているので、例外にせず知らせる文を返す。
 function write(
   $: EngineInterface,
   fn: (list: Item[]) => Item[],
+  before?: (sessionId: string) => Promise<void>,
 ): Promise<Written> {
   const written = writing.then(async () => {
     const sessionId = await $.session.id();
+    await before?.(sessionId);
     const { failure, isEmpty } = await load($, sessionId);
     const list = await update($, items, (list) => fn([...list]));
     if (list.length === 0) await update($, bandExpanded, () => false);
@@ -244,20 +273,34 @@ async function answer(
   }
 
   if (failure === undefined) {
-    let problem: string | undefined;
+    const problems: string[] = [];
     try {
       // 表示は変わらないので、待つ間にユーザーが閉じたペインを開き直さない。
-      const written = await write($, (list) =>
-        list.filter((x) => x.id !== one.id),
+      const written = await write(
+        $,
+        (list) => list.filter((x) => x.id !== one.id),
+        async (currentId) => {
+          // 待つ間に session id が変わっていたら、質問は前の id の保存に残っている。
+          if (sessionId === null || sessionId === currentId) return;
+          const left = await removeStored($, sessionId, one.id);
+          if (left === undefined) return;
+          problems.push(
+            `前のセッションの保存から質問を消せませんでした。前のセッションに戻ると、この質問がもう一度表示されます：${left}`,
+          );
+        },
       );
-      problem = written.unsaved;
+      if (written.unsaved !== undefined) problems.push(written.unsaved);
     } catch (error) {
-      problem = `一覧を更新できませんでした：${reasonOf(error)}`;
+      problems.push(
+        `一覧を更新できませんでした。この質問がもう一度表示されることがあります：${reasonOf(error)}`,
+      );
     }
     await finishAnswer(
       $,
       sessionId,
-      problem && `「${one.title}」への回答は投稿しましたが、${problem}`,
+      problems.length === 0
+        ? undefined
+        : `「${one.title}」への回答は投稿しましたが、${problems.join("\n")}`,
     );
     return;
   }
