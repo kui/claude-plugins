@@ -28,7 +28,7 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 
   - `npm install --no-save` は、どちらの `node_modules` でもエラーで止まるので使わない。
   - Stryker がランナーを自動で見つけられず、`Cannot find TestRunner plugin` で止まる。Stryker の設定に `"plugins": ["@stryker-mutator/<ランナー>"]` を書く（[公式の説明](https://stryker-mutator.io/docs/stryker-js/troubleshooting/)）。
-  - `pnpm add` には `--no-save` がなく、`package.json` と `pnpm-lock.yaml` が変わる。この worktree は消すので、そのままにしてコミットしない。
+  - `pnpm add` には `--no-save` がなく、`package.json` と `pnpm-lock.yaml` が変わる。この worktree は消すので、そのままにしてコミットしない。workspace のルートで `ERR_PNPM_ADDING_TO_ROOT` になったら（pnpm 9 など）、`-w` を付ける。
 
 - worktree の `mise.toml` が信頼されず `node`・`npx` が mise のエラーで止まったら、そのコマンドの間だけ環境変数 `MISE_TRUSTED_CONFIG_PATHS` に worktree のパスを入れて実行する（`mise trust` で設定を書き換えない）。テストが実行されずに「失敗」と数えられることがあるので、必ず先にベースライン（書き換えなし）が成功することを確かめる。
 - `stryker-diff.mts` と `test-matrix.mts` は Node.js 22.18 以上で実行する。対象のリポジトリの `mise.toml` などが古い Node.js を選ぶと、`Unknown file extension ".mts"` で止まるので、22.18 以上の `node` の絶対パスで実行する。`stryker-diff.mts` は Stryker も同じ `node` で動かすので、テストがその版で成功することも確かめる。
@@ -155,9 +155,10 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 2. ブラウザーを起動したままにして、環境変数 [`PW_TEST_CONNECT_WS_ENDPOINT`](https://playwright.dev/docs/docker#remote-connection) でつなぐ。次のコマンドを worktree の直下でバックグラウンドで実行し、表示された `ws://` の URL を、`test-matrix.mts` を実行するときの `PW_TEST_CONNECT_WS_ENDPOINT` に入れる。終わったらこのプロセスを止める。
 
    ```bash
-   node --input-type=module -e 'import { chromium } from "@playwright/test"; const server = await chromium.launchServer({ channel: "chromium" }); console.log(server.wsEndpoint());'
+   node --input-type=module -e 'import os from "node:os"; import { chromium } from "@playwright/test"; os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL); const server = await chromium.launchServer({ channel: "chromium" }); console.log(server.wsEndpoint());'
    ```
 
+   - `test-matrix.mts` が下げる優先度は、別に起動したこのブラウザーには届かないので、上のコマンドの中で下げている。Windows で `channel: "chromium"` なら、それでもレンダラーの優先度は Normal に戻るので、「Playwright のテストで確かめるとき」の 2 と同じく、テストのコマンドに `--workers=25%` も付ける。
    - つなぐと、Playwright の設定の `channel`・`headless`・`launchOptions` は使われない。同じ値を [`launchServer`](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-server) に渡す（設定に `channel` がなければ `channel` を消す）。
    - 使えるのは、`page`・`context`・`browser` のフィクスチャを使い、ブラウザーが 1 種類のテストだけ。拡張機能のテストのように `launchPersistentContext` や `launch` を自分で呼ぶものは、つながらずに毎回起動する。
    - ソースは実行のたびにバンドルかビルドをし直す（上のコマンドのまま）。ブラウザーと一緒に開発サーバーなどを起動したままにすると、前の書き換えの成果物を読むことがある。
