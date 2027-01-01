@@ -16,7 +16,20 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 ## 0. 準備
 
 - 対象の PR の head から、自分専用の worktree をスクラッチパッドに作る（`git worktree add --detach <dir> origin/<branch>`）。子セッションや自分の作業ツリーでは実行しない。終わったら `git worktree remove --force <dir>` で消す。
-- 依存を入れる：`npm ci --ignore-scripts`。Stryker は `npm install --no-save @stryker-mutator/core@<版> <ランナー>@<版>` で入れ、`package.json` を変えない。版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
+- 対象のリポジトリの lockfile に合うコマンドで、依存を入れてから Stryker を入れる。`<Stryker>` は `@stryker-mutator/core@<版> <ランナー>@<版>` で、版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
+
+  | lockfile            | 依存                                              | Stryker                                        |
+  | ------------------- | ------------------------------------------------- | ---------------------------------------------- |
+  | `package-lock.json` | `npm ci --ignore-scripts`                         | `npm install --no-save <Stryker>`              |
+  | `bun.lock`          | `bun install --frozen-lockfile --ignore-scripts`  | `bun add --no-save --ignore-scripts <Stryker>` |
+  | `pnpm-lock.yaml`    | `pnpm install --frozen-lockfile --ignore-scripts` | `pnpm add -D --ignore-scripts <Stryker>`       |
+
+  pnpm か、bun の isolated（`node_modules/.bun` がある）のときは、次の点に注意する。
+
+  - `npm install --no-save` は、どちらの `node_modules` でもエラーで止まるので使わない。
+  - Stryker がランナーを自動で見つけられず、`Cannot find TestRunner plugin` で止まる。Stryker の設定に `"plugins": ["@stryker-mutator/<ランナー>"]` を書く（[公式の説明](https://stryker-mutator.io/docs/stryker-js/troubleshooting/)）。
+  - `pnpm add` には `--no-save` がなく、`package.json` と `pnpm-lock.yaml` が変わる。この worktree は消すので、そのままにしてコミットしない。
+
 - worktree の `mise.toml` が信頼されず `node`・`npx` が mise のエラーで止まったら、そのコマンドの間だけ環境変数 `MISE_TRUSTED_CONFIG_PATHS` に worktree のパスを入れて実行する（`mise trust` で設定を書き換えない）。テストが実行されずに「失敗」と数えられることがあるので、必ず先にベースライン（書き換えなし）が成功することを確かめる。
 - `stryker-diff.mts` と `test-matrix.mts` は Node.js 22.18 以上で実行する。対象のリポジトリの `mise.toml` などが古い Node.js を選ぶと、`Unknown file extension ".mts"` で止まるので、22.18 以上の `node` の絶対パスで実行する。`stryker-diff.mts` は Stryker も同じ `node` で動かすので、テストがその版で成功することも確かめる。
 - TypeScript 7 のリポジトリでは、Stryker が tsconfig を書き換える前処理が `ts.parseConfigFileTextToJson is not a function` で止まる（`typescript` 7 のパッケージに JS の API が無いため）。設定に `"tsconfigFile": "no-such-tsconfig.json"` のような存在しないファイル名を入れて、前処理を止める。
@@ -140,7 +153,7 @@ Stryker には `claude plugin test` のランナーがない。command ランナ
 
 mod のテストはソースを `import` せずにプラグインごと読み込むので、テストがファイル名を参照していなくても「1. 対象を決める」の対象から外さない。
 
-1. 依存は対象のリポジトリの方法で入れる（bun を使うリポジトリなら `bun install --frozen-lockfile`）。「0. 準備」の `npm ci --ignore-scripts` は使わない。`--ignore-scripts` を付けた npm の導入では `claude` の本体が入らない。そのあと `npm install --no-save @stryker-mutator/core@<版>` で Stryker を入れる（ランナーは要らない）。
+1. 依存は「0. 準備」の表のコマンドから `--ignore-scripts` を外して入れる（bun なら `bun install --frozen-lockfile`）。npm では、付けると `claude` の本体が入らない。そのあと Stryker を、表のコマンドのまま `@stryker-mutator/core@<版>` だけ入れる（ランナーは要らない）。
 2. 「Playwright のテストで確かめるとき」の 1 の設定を `--config` で渡して、`stryker-diff.mts` を実行する（`--report` は省いてよい）。
 3. `test-matrix.mts` を実行する。テストのコマンドは、対象のリポジトリが固定した版の `claude` を呼ぶもの（`bun run claude` など）にする。
 
