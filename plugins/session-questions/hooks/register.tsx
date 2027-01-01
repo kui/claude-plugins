@@ -16,8 +16,7 @@ const items = atom({ plugin: "session-questions", key: "items" } as const, [], {
   shape: "items-1",
 });
 
-// 回答の投稿や一覧の読み込み・保存に失敗したときのエラーは最新の 1 件だけ持ち、次の回答が
-// 投稿されるか、ユーザーが消すか、セッションが変わるまで一覧に残す。
+// 回答の投稿や一覧の読み込み・保存に失敗したときの、最新のエラー 1 件。owner のセッションのものだけを入れる。
 const lastError = atom(
   { plugin: "session-questions", key: "lastError" } as const,
   null,
@@ -81,6 +80,9 @@ type Written = { list: Item[]; unsaved?: string };
 // failure は読み込めなかった理由。isEmpty は、読み込んだ結果、保存した一覧がなかったこと。
 type Loaded = { failure?: string; isEmpty?: boolean };
 
+const UNREAD_MESSAGE =
+  "保存してある一覧を読み込めませんでした。次に読み込めるまで、保存してある項目は表示されず、それまでにアプリを再起動すると、その間の追加や削除は取り消されます：";
+
 // まだ読み込めていなければ、$.store の一覧を items に足し合わせる。
 async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
   if ((await read($, owner)) !== sessionId) {
@@ -98,8 +100,17 @@ async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
     return { failure: reasonOf(error) };
   }
   if (Array.isArray(stored)) {
-    await update($, items, (list) => [...(stored as Item[]), ...list]);
+    const saved = stored as Item[];
+    // 足したあと unread を戻す前に止まると、読み直しで同じ項目をもう一度足すことになる。
+    await update($, items, (list) => [
+      ...saved,
+      ...list.filter((one) => !saved.some((x) => x.id === one.id)),
+    ]);
   }
+  // 回答は投稿できて読み込みに失敗したときのエラーは、途中にこの文が入る。
+  await update($, lastError, (message) =>
+    message?.includes(UNREAD_MESSAGE) ? null : message,
+  );
   await update($, unread, () => false);
   return { isEmpty: stored === undefined };
 }
@@ -116,8 +127,7 @@ function write(
     const list = await update($, items, (list) => fn([...list]));
     if (list.length === 0) await update($, bandExpanded, () => false);
     if (failure !== undefined) {
-      const unsaved = `保存してある一覧を読み込めませんでした。次に読み込めるまで、保存してある項目は表示されず、それまでにアプリを再起動すると、その間の追加や削除は取り消されます：${failure}`;
-      return { list, unsaved };
+      return { list, unsaved: `${UNREAD_MESSAGE}${failure}` };
     }
     const key = storeKey(sessionId);
     try {
@@ -155,11 +165,14 @@ async function sync($: EngineInterface): Promise<Written> {
   const written = await write($, (list) => list);
   // /questions やエラーの表示で開いているペインは、一覧が空でも閉じない。
   if (shown(written.list).length > 0) await showPane($, written.list);
+  if (written.unsaved !== undefined) await report($, written.unsaved);
   return written;
 }
 
+// session.start が来ないまま session id が変わることもある（/clear など）。
 async function current($: EngineInterface): Promise<Written> {
-  if (await read($, unread)) return sync($);
+  const isOwned = (await read($, owner)) === (await $.session.id());
+  if (!isOwned || (await read($, unread))) return sync($);
   return { list: await read($, items) };
 }
 
@@ -187,6 +200,19 @@ function remove($: EngineInterface, id: string): Promise<Written> {
   return save($, (list) => list.filter((one) => one.id !== id));
 }
 
+// 投稿を待つ間にセッションが変わっていたら、そのセッションの lastError は書き換えない。
+async function finishAnswer(
+  $: EngineInterface,
+  sessionId: string | null,
+  problem?: string,
+): Promise<void> {
+  const isSameSession = (await read($, owner)) === sessionId;
+  if (problem === undefined) {
+    if (isSameSession) await update($, lastError, () => null);
+  } else if (isSameSession) await report($, problem);
+  else $.ui.toast(problem);
+}
+
 const MAX_CHOICES = 6;
 
 // 投稿する前に項目に sending を付けて隠すので、投稿が終わる前にもう一度押しても答える項目がない。
@@ -196,6 +222,7 @@ async function answer(
   one: Item,
   choice: string,
 ): Promise<void> {
+  const sessionId = await read($, owner);
   let claimed = false;
   // 印を付けても $.store に書く内容は変わらないので、ここでは保存しない。
   const marked = await update($, items, (list) => {
@@ -227,18 +254,22 @@ async function answer(
     } catch (error) {
       problem = `一覧を更新できませんでした：${reasonOf(error)}`;
     }
-    if (problem !== undefined) {
-      await report($, `「${one.title}」への回答は投稿しましたが、${problem}`);
-      return;
-    }
-    await update($, lastError, () => null);
+    await finishAnswer(
+      $,
+      sessionId,
+      problem && `「${one.title}」への回答は投稿しましたが、${problem}`,
+    );
     return;
   }
   // 印を外しても $.store に書く内容は変わらないので、ここでも保存しない。
   await update($, items, (list) =>
     list.map((x) => (x.id === one.id ? withoutSending(x) : x)),
   );
-  await report($, `「${one.title}」への回答を投稿できませんでした：${failure}`);
+  await finishAnswer(
+    $,
+    sessionId,
+    `「${one.title}」への回答を投稿できませんでした：${failure}`,
+  );
 }
 
 function listView(
@@ -357,8 +388,7 @@ export const register: Register = (on) => {
     });
 
     // このセッションが書いた $.state は、保存に失敗していても $.store より新しいので、保存し直す。
-    const { unsaved } = await sync($);
-    if (unsaved !== undefined) await report($, unsaved);
+    await sync($);
 
     return next(e);
   });

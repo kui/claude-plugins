@@ -18,6 +18,13 @@ import type { Faults } from "./helpers";
 // 読み込みの失敗を知らせる文。
 const UNREAD = /^保存してある一覧を読み込めませんでした。.*read failed/;
 
+// 質問 1 件の一覧を、$.store に保存する形にする。
+function savedList(id: string, title: string): string {
+  return JSON.stringify([
+    { id, kind: "question", title, createdAt: "2026-12-02" },
+  ]);
+}
+
 // 項目 OLD を保存してある $.store の読み込みに失敗した状態で、セッションを始める。
 async function startUnread(
   $: Parameters<TestBody>[0],
@@ -26,12 +33,7 @@ async function startUnread(
   const faults: Faults = { get: true };
   const pane = hookSession(on, faults);
   const saved = fakeStore(on, faults);
-  saved.set(
-    "items:s1",
-    JSON.stringify([
-      { id: "old", kind: "question", title: "OLD", createdAt: "2026-12-02" },
-    ]),
-  );
+  saved.set("items:s1", savedList("old", "OLD"));
   const toasts = hookToast(on);
   await start($);
   return { faults, pane, saved, toasts };
@@ -201,4 +203,194 @@ test("保存した一覧がないセッションの開始は、store.delete に�
 
   expect(toasts).toEqual([]);
   expect(pane).toEqual([]);
+});
+
+test("読み込んだ一覧を足したあとに止まっても、読み直しで項目を二重にしない", async ($, on) => {
+  hookSession(on);
+  const saved = fakeStore(on);
+  hookToast(on);
+  saved.set("items:s1", savedList("old", "OLD"));
+  let isStopped = false;
+  on("state.set", (_, e, next) => {
+    const { key, value } = e as unknown as { key: string; value: unknown };
+    if (!isStopped && key === "unread" && value === false) {
+      isStopped = true;
+      return { deny: "stop" } as never;
+    }
+    return next(e);
+  });
+  await start($);
+  await add($, { title: "NEW" });
+
+  expect(isStopped).toBe(true);
+  expect(savedTitles(saved)).toEqual(["OLD", "NEW"]);
+});
+
+// 一覧を見る 3 つの操作。resolve は一覧にない id を渡す。
+const LOOKS = {
+  list: async ($: Parameters<TestBody>[0]) =>
+    String((await call($, { action: "list" })).result),
+  "/questions": async ($: Parameters<TestBody>[0]) =>
+    String(
+      (
+        (await $.command.run({ command: "questions", args: "" } as never)) as {
+          text?: string;
+        }
+      ).text,
+    ),
+  "一覧にない id の resolve": async ($: Parameters<TestBody>[0]) =>
+    String((await call($, { action: "resolve", id: "nope" })).deny),
+};
+
+for (const [name, look] of Object.entries(LOOKS)) {
+  test(`${name}は、読み直したあとの保存に失敗したらエラーを出す`, async ($, on) => {
+    const { faults, toasts } = await startUnread($, on);
+    await add($, { title: "A" });
+
+    toasts.length = 0;
+    faults.get = false;
+    faults.set = true;
+    const text = await look($);
+
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(/^一覧を保存できませんでした。.*disk full/);
+    expect(text.split("\n").at(-1)).toBe(toasts[0]);
+    const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+    expect(await errorIn(ui)).toBe(toasts[0]);
+  });
+
+  test(`${name}は、session.start が来ないまま session id が変わったら、新しい id の一覧を使う`, async ($, on) => {
+    const faults: Faults = {};
+    hookSession(on, faults);
+    const saved = fakeStore(on, faults);
+    saved.set("items:s2", savedList("z", "S2"));
+    await start($);
+    await add($, { title: "S1" });
+
+    faults.sessionId = "s2";
+    const text = await look($);
+
+    expect(text.split("\n").at(-1)).toBe("- [z] (質問) S2");
+    expect(savedTitles(saved)).toEqual(["S1"]);
+  });
+}
+
+test("session.start が来ないまま session id が変わったら、前の id の項目の resolve を断る", async ($, on) => {
+  const faults: Faults = {};
+  hookSession(on, faults);
+  const saved = fakeStore(on, faults);
+  await start($);
+  const a = await add($, { title: "S1" });
+
+  faults.sessionId = "s2";
+  const resolved = await call($, { action: "resolve", id: a });
+
+  expect(resolved.deny?.split("\n")[0]).toBe(`id ${a} の項目はありません。`);
+  expect(savedTitles(saved)).toEqual(["S1"]);
+});
+
+test("読み込めたら、読み込みの失敗のエラーを消す", async ($, on) => {
+  const { faults } = await startUnread($, on);
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  expect(await errorIn(ui)).toMatch(UNREAD);
+
+  faults.get = false;
+  await call($, { action: "list" });
+  expect(await errorIn(ui)).toBeUndefined();
+});
+
+test("読み込めたら、回答を投稿したあとに出た読み込みの失敗のエラーも消す", async ($, on) => {
+  on("prompt.submit", (_, e) => ({ text: e.text }));
+  const { faults } = await startUnread($, on);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: `choice-${q}-0` });
+  expect(await errorIn(ui)).toMatch(
+    /^「Q」への回答は投稿しましたが、保存してある一覧を読み込めません/,
+  );
+
+  faults.get = false;
+  await call($, { action: "list" });
+  expect(await errorIn(ui)).toBeUndefined();
+});
+
+test("読み込めても、回答の投稿に失敗したエラーは消さない", async ($, on) => {
+  on("prompt.submit", () => ({ drop: "stopped" }));
+  const { faults } = await startUnread($, on);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: `choice-${q}-0` });
+
+  faults.get = false;
+  await call($, { action: "list" });
+  expect(await titles(ui)).toEqual(["質問：OLD", "質問：Q"]);
+  expect(await errorIn(ui)).toBe(
+    "「Q」への回答を投稿できませんでした：stopped",
+  );
+});
+
+// 投稿を待つ間に s2 に変わる状態で、s1 の質問に回答する。
+async function answerAcrossSessions(
+  $: Parameters<TestBody>[0],
+  on: Parameters<TestBody>[1],
+  submit: (faults: Faults) => Promise<{ text: string } | { drop: string }>,
+) {
+  const faults: Faults = {};
+  hookSession(on, faults);
+  const saved = fakeStore(on, faults);
+  saved.set("items:s2", savedList("z", "S2"));
+  const toasts = hookToast(on);
+  on("prompt.submit", () => {
+    faults.sessionId = "s2";
+    return submit(faults);
+  });
+  await start($);
+  const q = await add($, { title: "Q", choices: ["yes"] });
+  const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+  await ui.press({ key: `choice-${q}-0` });
+  expect(await titles(ui)).toEqual(["質問：S2"]);
+  return { toasts, error: await errorIn(ui) };
+}
+
+test("投稿を待つ間にセッションが変わったら、投稿の失敗はトーストだけで知らせる", async ($, on) => {
+  const { toasts, error } = await answerAcrossSessions($, on, async () => {
+    await start($);
+    return { drop: "stopped" };
+  });
+
+  expect(toasts).toEqual(["「Q」への回答を投稿できませんでした：stopped"]);
+  expect(error).toBeUndefined();
+});
+
+test("投稿を待つ間にセッションが変わったら、投稿のあとの保存の失敗はトーストだけで知らせる", async ($, on) => {
+  const { toasts, error } = await answerAcrossSessions(
+    $,
+    on,
+    async (faults) => {
+      await start($);
+      faults.set = true;
+      return { text: "ok" };
+    },
+  );
+
+  expect(toasts).toHaveLength(1);
+  expect(toasts[0]).toMatch(/^「Q」への回答は投稿しましたが、一覧を保存/);
+  expect(error).toBeUndefined();
+});
+
+test("投稿を待つ間にセッションが変わったら、投稿できても新しいセッションのエラーを消さない", async ($, on) => {
+  const { toasts, error } = await answerAcrossSessions(
+    $,
+    on,
+    async (faults) => {
+      faults.set = true;
+      await start($);
+      faults.set = false;
+      return { text: "ok" };
+    },
+  );
+
+  expect(toasts).toHaveLength(1);
+  expect(error).toMatch(/^一覧を保存できませんでした/);
+  expect(error).toBe(toasts[0]);
 });
