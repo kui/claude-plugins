@@ -17,6 +17,7 @@ declare module "claude-code" {
       items: Shaped<Item[]>;
       lastError: string | null;
       owner: string | null;
+      unread: boolean;
       bandExpanded: boolean;
     };
   }
