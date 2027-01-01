@@ -14,7 +14,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - デフォルトブランチ（以下 `<base>`。`gh repo view --json defaultBranchRef` で調べる。`production` のリポジトリも `master` のリポジトリもある）と、テストのコマンド（以下「テストのコマンド」。`AGENTS.md` や `package.json` で調べる。例：`npm run checkAll && npm test`、`npm run lint && npm run test`）を確かめる
 - `git fetch origin` のあと `git fetch origin <base>:<base>`（子セッションの worktree はローカルの `<base>` から作られる。`<base>` がどこかの worktree でチェックアウト中ならこの fetch は失敗するので、`git rev-parse <base> origin/<base>` で一致を確かめ、ずれていて作業ツリーがクリーンならその worktree で `git pull --ff-only`）
 - `gh issue list --state open --limit 200 --json number,title,createdAt` を古い順に並べる
-- `gh pr list --state open --json number,title,body,files` で open な PR と `Closes #…` と触るファイルを見る
+- `gh pr list --state open --json number,title,body,files` で open な PR と `Closes #…`・`Refs #…` と触るファイルを見る
 - `gh pr list --state merged --limit 20 --json number,mergedAt` で、前回の PR がマージ済みかを見る
 
 子セッションに渡すブリーフにも、ここで調べた状況（PR 番号や「〜は open」など）を事実として書かない。子セッションに必要な状況は、子セッション自身に `gh` で調べさせる。
@@ -57,7 +57,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 触ってよいファイルの一覧と、触ってはいけないファイル（ほかのグループの担当）。ただし、その子セッションの変更が原因で事実と合わなくなる記述（コメント・文書など）は、ほかの担当のファイルにあっても、その子セッションに任せる。分かっている箇所は、そこだけ触ってよいと書く。
 - 触ってはいけないファイルにそういう記述を見つけたら、PR を作る前に、親のセッション（このセッション。id は `mcp__ccd_session_mgmt__get_session` の `self` で調べて書く）に `SendMessage` で、その箇所だけ触ってよいかを聞くこと。
 - チャットの応答と報告は、途中の進捗も含めて日本語で書く。
-- テストのコマンドが成功してから PR を作る。PR の言語はリポジトリの決まり（`AGENTS.md` など。なければ既存の PR）に合わせる。説明に `Closes #…` を書く。マージはしない。
+- テストのコマンドが成功してから PR を作る。PR の言語はリポジトリの決まり（`AGENTS.md` など。なければ既存の PR）に合わせる。説明に `Closes #…` を書く。ただし、一部の手順だけを直す issue には、マージで閉じないよう、`Closes` ではなく `Refs #<番号>` と直した手順を書く。マージはしない。
 - PR の説明で、担当の issue 以外の番号の前に `fix`・`close`・`resolve` の類の語を書かない（`Fix #<番号> first` のような文も、その issue を閉じるキーワードになる）。依存は `Depends on #<PR 番号>` と書く。
 - テストを足したら、修正を外すとそのテストが失敗することも確かめる。
 - issue に書かれていない、もともとあった問題を見つけたら、その PR では直さず issue にする（public リポジトリでセキュリティに関わるものは、issue にせず報告に書く）。起票の前に再現を試し、手順と結果を issue に書く。再現できないときは、試したことか、試せない理由（特定の OS が要るなど）を書く。
@@ -120,7 +120,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
   2. `gh api repos/<owner>/<repo>/commits/<head>/check-runs --jq '.check_runs[] | [.name, .conclusion, .details_url] | @tsv'` で、そのジョブが `success` になっている。
   3. `details_url` の末尾の `/job/<id>` の id を使い、`gh api repos/<owner>/<repo>/actions/jobs/<id> --jq '.steps[] | [.name, .conclusion] | @tsv'` で、テストのコマンドを実行するステップが `success`（`skipped` でない）になっている。
 - 全 PR をマージした状態でも、テストのコマンドを実行する（手順は「実行環境での注意」の節）。各 PR の CI が成功していても省かない。
-- 各 PR の `gh pr view <番号> --json closingIssuesReferences` が、担当の issue だけを指しているかを確かめる。子セッションが説明を書き直したときに、別の PR の本文に置き換わっていたことがある。
+- 各 PR の `gh pr view <番号> --json closingIssuesReferences` が、担当の issue だけを指しているかを確かめる（一部の手順だけを直した issue は、入っていないのが正しい）。子セッションが説明を書き直したときに、別の PR の本文に置き換わっていたことがある。
 - 同じファイルを分担して触っている PR があれば、`git merge-tree --write-tree origin/<ブランチ A> origin/<ブランチ B>` でコンフリクトしないかを確かめる（終了コードが 0 ならコンフリクトなし）。
 - 全 PR をマージした状態のコードで、並行して進めたために起きた重複や漏れを探す。子セッションはそれぞれ自分の PR しか見ていないので、PR をまたいだ問題は、コンフリクトがなくテストが成功しても残る。次を確かめる。
   - 同じ規則や処理が 2 か所に書かれていないか。触ってよいファイルを分けたせいで、子セッションがほかのグループのファイルにある関数を使えず、自分のファイルに同じことを書き直していることがある（例：ある要素がどの親に属すかの判定）。各 PR で足した関数の名前と中身を `git grep` で比べる。
@@ -165,7 +165,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 「マージの順番」の節の順にマージする。マージの方法は、リポジトリで許可されているものを使う（`gh api repos/<owner>/<repo> --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`）。
 - Stack に入っている PR は、`pr-review:stacked-pr` の「マージする」の節に従う（`gh pr merge` ではマージできない）。上に未マージの PR が残るときに知らせる相手には、切り離して始めたセッションも含む。
 - 自動マージ（`gh pr merge --auto`）は使わない。CI の成功を条件にマージを頼まれたら、CI が終わるのを待ち（`gh pr checks <番号> --watch` をバックグラウンドで実行する）、成功を確かめてからマージする。
-- 全部マージしたら、`<base>` の最新のコミットの CI と、各 PR の `Closes #…` の issue が閉じたことを確かめる。
+- 全部マージしたら、`<base>` の最新のコミットの CI と、各 PR の `Closes #…` の issue が閉じ、`Refs #…` の issue が open のままなことを確かめる。
 - 「終わったら」の「並行して進めたために起きた重複や漏れ」の確認を、マージしたあとの `<base>` でもう一度行う。マージ後に足した PR（`kind: "todo"` の項目を片付けた PR など）も含める。見つかったものは issue にし、報告に書く。
 - このセッションの `kind: "todo"` の項目（`mcp__session-questions__items` の `action: "list"` で見る）のうち、マージした PR のものを片付ける。今のセッションで済む作業（再現の確認とテストの追加など）は、ここで `origin/<base>` から作ったブランチで行い、PR にする。済まないものは CLAUDE.md の決まりどおり issue に移す。どちらの場合も項目は `action: "resolve"` で消す。対象の issue に残った手順は、ここで片付ける作業に含めず、「対象の issue に手順が残ったら」の節に従う。
 - ローカルの `<base>` を最新にする。`<base>` をチェックアウトしている worktree があれば、そこで `git pull --ff-only` を実行する（クリーンでなければ実行せず、古いままであることを報告に書く）。なければ `git fetch origin <base>:<base>` を実行する。
