@@ -88,4 +88,14 @@ description: PR やブランチの変更の性質に合うレビュースキル�
 - 修正をコミットして push し、CI の結果が出るまで見る。PR の説明の「確かめたこと」も、レビュー後の内容（テストの数など）に直す。
 - CI が成功したら、`pr-review:fresh-approval` スキルで、レビューの経緯を知らないエージェントに approve を求める。却下が出て直したときは、そのスキルの手順どおりにやり直す。approve のあとに別の理由で差分が変わったときも、前の判定は使わずにやり直す。使わなかったときは、そのことと理由を報告に書く。
 - 報告には、使ったスキルとその理由、指摘ごとの番号・扱い・理由・直した内容を、指摘のすぐそばに書く。
-- 実行中に見つけたこのスキルの問題点・不足は、報告に書く。インストールされたこのファイルはプラグインの更新で上書きされるので直さない。直すのは kui/claude-plugins リポジトリの `plugins/pr-review/skills/review-by-change/SKILL.md`。
+- 実行中に見つけたこのスキルの問題点・不足は、次の節に従って issue にし、報告にリンクを書く。インストールされたこのファイルはプラグインの更新で上書きされるので直さない。直すのは kui/claude-plugins リポジトリの `plugins/pr-review/skills/review-by-change/SKILL.md`。
+
+## スキルの問題点の起票
+
+`pr-review` のスキルの問題点・不足は、スキルを実行しているリポジトリではなく、kui/claude-plugins の issue にする。
+
+- kui/claude-plugins の main にある今のファイルにも残っている問題かを確かめ、`gh issue list --repo kui/claude-plugins --state open --search "<語>"` で重複を調べる。同じ issue があれば起票せず、新しく分かったことだけをコメントで追記し、その issue のリンクを報告に書く。
+- なければ `gh issue create --repo kui/claude-plugins` で、1 件につき 1 つ、日本語で起票する。本文には、問題（何をしたときに何が起きたか）、場所（ファイルと行）、直し方の案を書く。
+- kui/claude-plugins は public。秘密・個人情報と、スキルを実行しているリポジトリの非公開の情報（private リポジトリの名前・コード・issue や PR の内容など）は、issue にもコメントにも書かず、それらを除いて一般的な手順に書き直す。
+- セキュリティの問題と、非公開の情報を除くと伝わらない問題は issue にせず、このセッションで `mcp__session-questions__items` に `kind: "question"` で登録する。
+- 起票できなかったとき（権限がないなど）は、理由と、起票するはずだった内容を報告に書く。

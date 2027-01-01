@@ -14,7 +14,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - デフォルトブランチ（以下 `<base>`。`gh repo view --json defaultBranchRef` で調べる。`production` のリポジトリも `master` のリポジトリもある）と、テストのコマンド（以下「テストのコマンド」。`AGENTS.md` や `package.json` で調べる。例：`npm run checkAll && npm test`、`npm run lint && npm run test`）を確かめる
 - `git fetch origin` のあと `git fetch origin <base>:<base>`（子セッションの worktree はローカルの `<base>` から作られる。`<base>` がどこかの worktree でチェックアウト中ならこの fetch は失敗するので、`git rev-parse <base> origin/<base>` で一致を確かめ、ずれていて作業ツリーがクリーンならその worktree で `git pull --ff-only`）
 - `gh issue list --state open --limit 200 --json number,title,createdAt` を古い順に並べる
-- `gh pr list --state open --json number,title,body,files` で open な PR と `Closes #…` と触るファイルを見る
+- `gh pr list --state open --json number,title,body,files` で open な PR と `Closes #…`・`Refs #…` と触るファイルを見る
 - `gh pr list --state merged --limit 20 --json number,mergedAt` で、前回の PR がマージ済みかを見る
 
 子セッションに渡すブリーフにも、ここで調べた状況（PR 番号や「〜は open」など）を事実として書かない。子セッションに必要な状況は、子セッション自身に `gh` で調べさせる。
@@ -37,7 +37,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - ほかのグループの PR が触るファイルを触る issue や、ほかのグループの PR で作る関数を使うと簡単になる issue は、対象外にせず Stacked PR（`gh stack`）にする。下の PR ができてから、その上に積む子セッションを始める。ただし、下の PR の設計がまだ変わりうるとき（設計のレビュー中や、作りを変える指摘が残っているとき）は、上の PR を始めない。
   - 始める前に、`gh stack` が使えるか（拡張が入っているか、リポジトリで有効か）を確かめる。使えないときは、base をつけ替えただけの PR で代わりにせず、その issue を対象外にして理由を報告に書く。
   - 下の PR のコミットが増えたら（レビューの指摘や CI の失敗の修正を push したときなど）、このセッション（issue-cleanup を実行しているセッション）が、push を確かめた直後に、上の PR を担当するセッションに `SendMessage` で知らせる。内容は、下の PR の番号と新しい head、上の PR を `gh stack` で rebase してレビューし直すこと。
-    - 相手は、整理の子セッションと、「対象外にした issue の方針が決まったら」の節で始めた切り離したセッションの両方。上に積まれた PR は `gh pr list --state open --base <下の PR のブランチ> --json number,headRefName` で探す。まだ PR を作っていないセッションもあるので、下の PR とファイルが重なる作業を始めたセッションにも知らせる。
+    - 相手は、整理の子セッションと、「対象外にした issue の方針が決まったら」と「対象の issue に手順が残ったら」の節で始めた切り離したセッションの両方。上に積まれた PR は `gh pr list --state open --base <下の PR のブランチ> --json number,headRefName` で探す。まだ PR を作っていないセッションもあるので、下の PR とファイルが重なる作業を始めたセッションにも知らせる。
     - 上の PR を自分の worktree で積んだときは、自分で rebase してレビューし直す。
   - 自分の worktree で積むときは、下の PR の head からブランチを作ってコミットし、`gh stack link --base <base> --open <下の PR> <自分のブランチ>` を実行する（push と PR の作成まで行われる。タイトルはブランチ名になるので `gh pr edit` で直す）。`link` だけではローカルに Stack の記録が作られず `gh stack view --json` が exit 2 で失敗するので、先に `gh stack checkout <自分の PR> --print-path` を実行する。
 - open な PR が触っているファイルと重ならないようにする（その PR の上に Stacked PR として積むものを除く）。
@@ -57,7 +57,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 触ってよいファイルの一覧と、触ってはいけないファイル（ほかのグループの担当）。ただし、その子セッションの変更が原因で事実と合わなくなる記述（コメント・文書など）は、ほかの担当のファイルにあっても、その子セッションに任せる。分かっている箇所は、そこだけ触ってよいと書く。
 - 触ってはいけないファイルにそういう記述を見つけたら、PR を作る前に、親のセッション（このセッション。id は `mcp__ccd_session_mgmt__get_session` の `self` で調べて書く）に `SendMessage` で、その箇所だけ触ってよいかを聞くこと。
 - チャットの応答と報告は、途中の進捗も含めて日本語で書く。
-- テストのコマンドが成功してから PR を作る。PR の言語はリポジトリの決まり（`AGENTS.md` など。なければ既存の PR）に合わせる。説明に `Closes #…` を書く。マージはしない。
+- テストのコマンドが成功してから PR を作る。PR の言語はリポジトリの決まり（`AGENTS.md` など。なければ既存の PR）に合わせる。説明に `Closes #…` を書く。ただし、一部の手順だけを直す issue には、マージで閉じないよう、`Closes` ではなく `Refs #<番号>` と直した手順を書く。マージはしない。
 - PR の説明で、担当の issue 以外の番号の前に `fix`・`close`・`resolve` の類の語を書かない（`Fix #<番号> first` のような文も、その issue を閉じるキーワードになる）。依存は `Depends on #<PR 番号>` と書く。
 - テストを足したら、修正を外すとそのテストが失敗することも確かめる。
 - issue に書かれていない、もともとあった問題を見つけたら、その PR では直さず issue にする（public リポジトリでセキュリティに関わるものは、issue にせず報告に書く）。起票の前に再現を試し、手順と結果を issue に書く。再現できないときは、試したことか、試せない理由（特定の OS が要るなど）を書く。
@@ -120,7 +120,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
   2. `gh api repos/<owner>/<repo>/commits/<head>/check-runs --jq '.check_runs[] | [.name, .conclusion, .details_url] | @tsv'` で、そのジョブが `success` になっている。
   3. `details_url` の末尾の `/job/<id>` の id を使い、`gh api repos/<owner>/<repo>/actions/jobs/<id> --jq '.steps[] | [.name, .conclusion] | @tsv'` で、テストのコマンドを実行するステップが `success`（`skipped` でない）になっている。
 - 全 PR をマージした状態でも、テストのコマンドを実行する（手順は「実行環境での注意」の節）。各 PR の CI が成功していても省かない。
-- 各 PR の `gh pr view <番号> --json closingIssuesReferences` が、担当の issue だけを指しているかを確かめる。子セッションが説明を書き直したときに、別の PR の本文に置き換わっていたことがある。
+- 各 PR の `gh pr view <番号> --json closingIssuesReferences` が、担当の issue だけを指しているかを確かめる（一部の手順だけを直した issue は、入っていないのが正しい）。子セッションが説明を書き直したときに、別の PR の本文に置き換わっていたことがある。
 - 同じファイルを分担して触っている PR があれば、`git merge-tree --write-tree origin/<ブランチ A> origin/<ブランチ B>` でコンフリクトしないかを確かめる（終了コードが 0 ならコンフリクトなし）。
 - 全 PR をマージした状態のコードで、並行して進めたために起きた重複や漏れを探す。子セッションはそれぞれ自分の PR しか見ていないので、PR をまたいだ問題は、コンフリクトがなくテストが成功しても残る。次を確かめる。
   - 同じ規則や処理が 2 か所に書かれていないか。触ってよいファイルを分けたせいで、子セッションがほかのグループのファイルにある関数を使えず、自分のファイルに同じことを書き直していることがある（例：ある要素がどの親に属すかの判定）。各 PR で足した関数の名前と中身を `git grep` で比べる。
@@ -139,7 +139,7 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 報告には、次の 2 つの節も入れる。ユーザーはこれを見てマージする。
   - 「マージの順番」の節では、open な PR を、マージする順に番号付きの一覧で並べ、各 PR に理由を一言添える。理由の例：「PR B が使う関数を作る」「PR B のテストが前提にする」「どの PR とも独立していて、どこでもよい」。順番は `git merge-tree --write-tree` でのコンフリクトの有無、PR 間で使っている関数やファイル、「〜のマージを待つ」と書いた issue や `kind: "todo"` の項目から決める。どの順でもよい PR はそう書く。1 つをマージすると別の PR の rebase が要るなら、そのことも書く。Stacked PR は下から順にマージするので、Stack ごとにまとめて書く。
   - 「マージ後に残る作業」の節では、マージしたあとにやることがある PR を一覧にし、PR ごとに作業の中身と置き場所（issue へのリンク、またはこのセッションの `kind: "todo"` の項目のタイトル）を書く。残る作業がない PR は「なし」と書き、一覧から外さない。
-- 実行中に見つけたこのスキルの問題点・不足は、報告に書く。インストールされたこのファイルはプラグインの更新で上書きされるので直さない。直すのは kui/claude-plugins リポジトリの `plugins/pr-review/skills/issue-cleanup/SKILL.md`。
+- 実行中に見つけたこのスキルの問題点・不足は、`pr-review:review-by-change` の「スキルの問題点の起票」の節に従って issue にし、報告にリンクを書く。インストールされたこのファイルはプラグインの更新で上書きされるので直さない。直すのは kui/claude-plugins リポジトリの `plugins/pr-review/skills/issue-cleanup/SKILL.md`。
 
 ## 対象外にした issue の方針が決まったら
 
@@ -149,7 +149,14 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - ユーザーが着手も頼んだら、切り離した新しいセッション（`start_session` のあと同じターンで `detach_session`）で直させる。ブリーフには、「子セッションへのブリーフ」の節の項目に加えて、次を書く。
   - 方針を記録したコメントの URL（コメントしなかったときは、方針そのもの）。
   - 触るファイルが未マージの PR と重なるなら、その PR の上に Stacked PR として積むこと。積んだあとで下の PR のコミットが増えたら、「候補の選び方」の節のとおり、このセッションから知らせる。
-  - PR を作ったら、`pr-review:review-by-change` でレビューと指摘の修正、`pr-review:fresh-approval` まで行うこと。`pr-review:fresh-approval` には、決まった方針を `--record` で渡す。
+  - PR を作ったら、`pr-review:review-by-change` でレビューと指摘の修正、`pr-review:fresh-approval` まで行うこと。`pr-review:fresh-approval` には、決まった方針を `--record` で渡す（`Refs #…` にした issue の方針は、`pr-review:fresh-approval` の手順 1 の `Refs` の項目に従って渡す）。
+
+## 対象の issue に手順が残ったら
+
+複数の手順に分かれた issue の一部だけを PR にすると、残りの手順が issue に残る。残った手順は、小さなものでもこのセッションでは行わない。issue に残っているので、`kind: "todo"` でも登録しない。
+
+- 残った手順をやるかをユーザーに聞くときは、質問と選択肢の両方に「新しいセッションでやる」と書く。
+- ユーザーが着手を頼んだら、前の節と同じく、切り離した新しいセッションで行わせる。ブリーフには、前の節の項目（方針の記録に関するものは、決まった方針があるときだけ）と、担当する手順を書く。
 
 ## マージを頼まれたら
 
@@ -158,9 +165,10 @@ open な issue・PR、マージ済みかどうか、前回の結果などの状�
 - 「マージの順番」の節の順にマージする。マージの方法は、リポジトリで許可されているものを使う（`gh api repos/<owner>/<repo> --jq '{allow_merge_commit, allow_squash_merge, allow_rebase_merge}'`）。
 - Stack に入っている PR は、`pr-review:stacked-pr` の「マージする」の節に従う（`gh pr merge` ではマージできない）。上に未マージの PR が残るときに知らせる相手には、切り離して始めたセッションも含む。
 - 自動マージ（`gh pr merge --auto`）は使わない。CI の成功を条件にマージを頼まれたら、CI が終わるのを待ち（`gh pr checks <番号> --watch` をバックグラウンドで実行する）、成功を確かめてからマージする。
-- 全部マージしたら、`<base>` の最新のコミットの CI と、各 PR の `Closes #…` の issue が閉じたことを確かめる。
+- 全部マージしたら、`<base>` の最新のコミットの CI と、各 PR の `Closes #…` の issue が閉じ、`Refs #…` の issue が open のままなことを確かめる。
 - 「終わったら」の「並行して進めたために起きた重複や漏れ」の確認を、マージしたあとの `<base>` でもう一度行う。マージ後に足した PR（`kind: "todo"` の項目を片付けた PR など）も含める。見つかったものは issue にし、報告に書く。
-- このセッションの `kind: "todo"` の項目（`mcp__session-questions__items` の `action: "list"` で見る）のうち、マージした PR のものを片付ける。今のセッションで済む作業（再現の確認とテストの追加など）は、ここで `origin/<base>` から作ったブランチで行い、PR にする。済まないものは CLAUDE.md の決まりどおり issue に移す。どちらの場合も項目は `action: "resolve"` で消す。
+- このセッションの `kind: "todo"` の項目（`mcp__session-questions__items` の `action: "list"` で見る）のうち、マージした PR のものを片付ける。今のセッションで済む作業（再現の確認とテストの追加など）は、ここで `origin/<base>` から作ったブランチで行い、PR にする。済まないものは CLAUDE.md の決まりどおり issue に移す。どちらの場合も項目は `action: "resolve"` で消す。対象の issue に残った手順は、ここで片付ける作業に含めず、「対象の issue に手順が残ったら」の節に従う。
 - ローカルの `<base>` を最新にする。`<base>` をチェックアウトしている worktree があれば、そこで `git pull --ff-only` を実行する（クリーンでなければ実行せず、古いままであることを報告に書く）。なければ `git fetch origin <base>:<base>` を実行する。
+- マージと後片付けで見つけたこのスキルの問題点・不足も、「終わったら」の節と同じように issue にし、報告にリンクを書く。
 - 担当の PR がマージされ、残る作業がない子セッションを一覧にし、アーカイブしてよいかをユーザーに聞く。返事をもらうまでアーカイブしない。
 - 終わったあとに次の回を頼まれても、このセッションでは続けない。切り離した新しいセッション（`start_session` のあと同じターンで `detach_session`）で、このスキルを始めから実行させる。そのセッションへのブリーフにも、状況は書かない。
