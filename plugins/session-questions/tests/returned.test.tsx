@@ -386,6 +386,50 @@ for (const button of ["回答済み", "回答の選択肢"] as const) {
   }
 }
 
+for (const method of ["state.get", "state.set"] as const) {
+  test(`選択肢ボタンを押したあと、投稿する前に一覧の ${method} に失敗したら、質問を表示に戻して知らせる`, async ($, on) => {
+    let isArmed = false;
+    on("state.set", (_, e, next) => {
+      const { key } = e as { key: string };
+      if (isArmed && method === "state.set" && key === "items") {
+        isArmed = false;
+        return { deny: "stopped" };
+      }
+      return next(e);
+    });
+    on("state.get", (_, e, next) => {
+      const { key } = e as { key: string };
+      if (isArmed && method === "state.get" && key === "items") {
+        isArmed = false;
+        return { deny: "stopped" };
+      }
+      return next(e);
+    });
+    const { saved, toasts, posts, clock } = await setUp($, on);
+    const q = await add($, { title: "Q", choices: ["yes"] });
+    const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+
+    isArmed = true;
+    await ui.press({ key: `choice-${q}-0` }).catch(() => undefined);
+
+    expect(isArmed).toBe(false);
+    expect(posts).toHaveLength(0);
+    expect(await titles(ui)).toEqual(["質問：Q"]);
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0]).toMatch(
+      /^「Q」への回答を投稿できませんでした：.*stopped/,
+    );
+    expect(await errorIn(ui)).toBe(toasts[0]);
+
+    const again = ui.press({ key: `choice-${q}-0` });
+    await clock.settle();
+    posts[0]?.({ text: "ok" });
+    await again;
+    expect(posts).toHaveLength(1);
+    expect(saved.has("items:s1")).toBe(false);
+  });
+}
+
 test("保存できた削除の記録と、終わった投稿の印は $.state に残さない", async ($, on) => {
   const last = new Map<string, unknown>();
   on("state.set", (_, e, next) => {

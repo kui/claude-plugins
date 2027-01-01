@@ -309,15 +309,15 @@ async function answer(
     update($, sending, (all) =>
       all.filter((x) => x.id !== one.id || x.by !== INSTANCE),
     );
-  // 前の投稿が終わる直前に押された場合もあるので、sending に入れてから項目が残っているかを見る。
-  const list = await update($, items, unchanged);
-  if (!list.some((x) => x.id === one.id)) {
-    await release();
-    return;
-  }
 
   let failure: string | undefined;
   try {
+    // 前の投稿が終わる直前に押された場合もあるので、sending に入れてから項目が残っているかを見る。
+    const list = await update($, items, unchanged);
+    if (!list.some((x) => x.id === one.id)) {
+      await release();
+      return;
+    }
     await showPane($, shown(list, waiting));
     const sent = await $.prompt.submit({
       text: `「${one.title}」への回答：${choice}`,
