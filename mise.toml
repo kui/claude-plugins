@@ -1,2 +1,4 @@
 [tools]
 bun = "1.4.5"
+# README に書いた、スクリプトが動く Node.js の下限。
+node = "22.18.0"
