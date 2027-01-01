@@ -183,7 +183,7 @@ console.log("ok 5 - skipped # SKIP");
 const failed = names.some((name) => !tests[name]);
 if (failed) console.log("not ok 6 - a.test.mjs");
 if (process.argv[2]) fs.writeFileSync(process.argv[2], JSON.stringify({
-  testResults: [{ name: "a.test.mjs", assertionResults: names.map((title) => ({
+  testResults: [{ name: fs.realpathSync.native("test.mjs"), assertionResults: names.map((title) => ({
     ancestorTitles: [], title, status: tests[title] ? "passed" : "failed",
   })) }],
 }));
@@ -398,7 +398,14 @@ test("1 ファイルの書き換えも複数の --root に分担し、1 つの�
 });
 
 test("--json は --root ごとのパスから読み、同じファイルになるパスは断る", (t) => {
-  const roots = [project(t), project(t)] as const;
+  const links = tempDir(t);
+  // vitest と同じくレポートには実パスが入るので、リンク越しでもテストの名前がそろうことも確かめる。
+  const linked = (name: string) => {
+    const link = path.join(links, name);
+    fs.symlinkSync(project(t), link, "junction");
+    return link;
+  };
+  const roots = [linked("a"), linked("b")] as const;
   const json = (file: string) => [
     "--root",
     roots[1],
@@ -470,8 +477,12 @@ test("使えない --root が 1 つでもあれば、どれかを示して、書
       /baseline run must pass/,
       1,
     ],
-    [{ "test.mjs": imports + lessTests }, /different tests: adds zero/, 1],
-    [{ "test.mjs": imports + moreTests }, /different tests: extra/, 1],
+    [
+      { "test.mjs": imports + lessTests },
+      /different tests \(.*\): adds zero/,
+      1,
+    ],
+    [{ "test.mjs": imports + moreTests }, /different tests \(.*\): extra/, 1],
   ] as const) {
     const good = project(t, logging);
     const bad = project(t, { ...logging, ...files });
@@ -488,6 +499,30 @@ test("使えない --root が 1 つでもあれば、どれかを示して、書
     assert.equal(logged(good).length, baselines);
     assert.equal(logged(bad).length, baselines);
   }
+});
+
+test("同じ名前のテストの件数が --root で違うときも、書き換えを当てずに失敗にする", (t) => {
+  const logging = { "log.mjs": loggingScript };
+  const once = project(t, { ...logging, "test.mjs": imports + testScript });
+  const twice = project(t, {
+    ...logging,
+    "test.mjs": `${imports}${testScript}\nconsole.log("ok 7 - adds");`,
+  });
+  for (const [first, second] of [
+    [once, twice],
+    [twice, once],
+  ] as const) {
+    const { status, stderr, output } = runMatrix(first, rerunReport(), [
+      "--root",
+      second,
+      "--",
+      nodeCommand("test.mjs"),
+    ]);
+    assert.equal(status, 1);
+    assert.match(stderr, /different tests \(.*\): adds$/m);
+    assert.equal(output, undefined);
+  }
+  for (const root of [once, twice]) assert.equal(logged(root).length, 2);
 });
 
 test("途中で失敗したら、ほかの --root で実行中のソースも元に戻してから終わる", (t) => {

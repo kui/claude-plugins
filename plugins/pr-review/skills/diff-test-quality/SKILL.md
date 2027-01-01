@@ -197,6 +197,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree 1> --root <wor
 
 - どの worktree も同じコミットから作り、「0. 準備」の手順で依存と Stryker を入れる。`test-matrix.mts` が読む Stryker は最初の `--root` のものだけだが、入れるものが違うと、テストの結果が worktree で変わることがある。`stryker-diff.mts` は、そのうち 1 つで 1 回だけ実行する。
 - 始める前に、書き換えなしのテストを全部の worktree で同時に実行する。1 つでも失敗するか、成功したテストが worktree で違えば、書き換えを当てずに止まる。
+- テストを足したり直したりして実行し直すときは、全部の worktree に同じ変更を入れる。見つかるのは、成功したテストの名前と件数の違いと、書き換えるソースの違いだけ。名前が同じで中身だけが違うテストや、ほかのファイルの違いは見つからず、worktree で違う結果が混ざる。
 - テスト用のサーバー（`webServer` など）のポートは、worktree ごとに変える。同じポートだと、片方がサーバーを起動できずに失敗する。[`reuseExistingServer`](https://playwright.dev/docs/test-webserver) が `true` なら、失敗せずに別の worktree のサーバーにつながり、別の書き換えの結果が混ざる。
   - テストのコマンドには、`--root` の順番（0 から）が環境変数 `TEST_MATRIX_INDEX` で渡る。ポートを環境変数 `PORT` で受け取るなら、コマンドを `PORT=300$TEST_MATRIX_INDEX npx playwright test …`（Windows では `set PORT=300%TEST_MATRIX_INDEX%&& npx playwright test …`）にする。bash が `$TEST_MATRIX_INDEX` を先に展開しないように、`--` のあとは `"` ではなく `'` で囲む。
   - ポートを環境変数で受け取らないなら、worktree ごとに設定ファイルを書き換える（コミットしない）。

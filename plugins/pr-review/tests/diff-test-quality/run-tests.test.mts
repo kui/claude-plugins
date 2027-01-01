@@ -7,7 +7,7 @@ import {
   runTests,
   type TestRun,
 } from "../../skills/diff-test-quality/run-tests.mts";
-import { nodeCommand, tempDir } from "./helpers.mts";
+import { type Files, nodeCommand, tempDir } from "./helpers.mts";
 
 const passed = { ok: true, skipped: false };
 const failed = { ok: false, skipped: false };
@@ -27,8 +27,13 @@ process.stdout.write(fs.readFileSync("stdout.txt"));`,
 }
 
 // 固定のレポートを report.json に書くだけのコマンドを、テストのコマンドとして実行する。
-async function readJson(t: TestContext, toReport: (root: string) => unknown) {
+async function readJson(
+  t: TestContext,
+  toReport: (root: string) => unknown,
+  files: Files = {},
+) {
   const root = tempDir(t, {
+    ...files,
     "write.mjs": `import fs from "node:fs";
 fs.copyFileSync("fixture.json", "report.json");`,
   });
@@ -166,7 +171,8 @@ test("vitest と jest の JSON レポートを読む", async (t) => {
     status: string,
     ...ancestorTitles: string[]
   ) => ({ ancestorTitles, title, status });
-  const { status, tests } = await readJson(t, (root) => ({
+  const files = { "test/a.test.ts": "", "test/b.test.ts": "" };
+  const toReport = (root: string) => ({
     testResults: [
       {
         name: path.join(root, "test", "a.test.ts"),
@@ -182,7 +188,8 @@ test("vitest と jest の JSON レポートを読む", async (t) => {
         assertionResults: [assertion("top", "passed")],
       },
     ],
-  }));
+  });
+  const { status, tests } = await readJson(t, toReport, files);
   assert.equal(status, 0);
   const a = "test/a.test.ts";
   assert.deepEqual(tests, [
@@ -196,6 +203,41 @@ test("vitest と jest の JSON レポートを読む", async (t) => {
     { name: "someday", label: `${a} > someday`, ok: false, skipped: true },
     { name: "top", label: "test/b.test.ts > top", ...passed },
   ]);
+});
+
+test("ディレクトリがリンク越しでも、テストファイルの名前はその中の相対パスにする", async (t) => {
+  const real = fs.realpathSync.native(
+    tempDir(t, {
+      "a.test.ts": "",
+      "write.mjs": `import fs from "node:fs";
+fs.copyFileSync("fixture.json", "report.json");`,
+    }),
+  );
+  const link = path.join(tempDir(t), "link");
+  fs.symlinkSync(real, link, "junction");
+  for (const named of [real, link]) {
+    const report = {
+      testResults: [
+        {
+          name: path.join(named, "a.test.ts"),
+          assertionResults: [
+            { ancestorTitles: [], title: "top", status: "passed" },
+          ],
+        },
+      ],
+    };
+    fs.writeFileSync(path.join(real, "fixture.json"), JSON.stringify(report));
+    const { tests } = await runTests({
+      command: nodeCommand("write.mjs"),
+      root: link,
+      json: "report.json",
+      timeoutMs: 60_000,
+    });
+    assert.deepEqual(
+      tests.map((test) => test.label),
+      ["a.test.ts > top"],
+    );
+  }
 });
 
 test("Playwright の JSON レポートを読み、複数のプロジェクトの結果をまとめる", async (t) => {

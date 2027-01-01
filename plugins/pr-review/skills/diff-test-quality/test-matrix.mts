@@ -171,15 +171,18 @@ async function runBaselines(): Promise<Matrix["tests"]> {
     return tests;
   });
   const [first = [], ...others] = passed;
-  const labels = new Set(first.map((t) => t.label));
   others.forEach((tests, i) => {
-    const theirs = new Set(tests.map((t) => t.label));
-    const different =
-      [...labels].find((label) => !theirs.has(label)) ??
-      [...theirs].find((label) => !labels.has(label));
+    // 同じ名前のテストは、件数も比べる。
+    const unmatched = tests.map((t) => t.label);
+    const missing = first.find(({ label }) => {
+      const at = unmatched.indexOf(label);
+      if (at >= 0) unmatched.splice(at, 1);
+      return at < 0;
+    });
+    const different = missing?.label ?? unmatched[0];
     if (different !== undefined)
       fail(
-        `the baseline runs in ${roots[0]} and ${roots[i + 1]} passed different tests: ${different}`,
+        `the baseline runs in ${roots[0]} and ${roots[i + 1]} passed different tests (names and counts must match): ${different}`,
       );
   });
   return first;
