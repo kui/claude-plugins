@@ -163,10 +163,11 @@ test("Refs の issue の --record を、本文は入れずに、閉じる issue 
     closing: [1],
     body: "Closes #1\r\nRefs #3\r\n- Refs #12：手順 2\r\n\r\nRefs #12",
   };
-  const args = ["--record", "12=../a.md", ...requirements];
+  const records = ["--record", "12=../a.md", "--record", "12=../b.md"];
+  const args = [...records, ...requirements];
   assertIssues(
     prepare(t, pr, args, files),
-    `# issue 1: title 1\n\nbody 1\n\n# issue 12: title 12（一部の手順だけ）\n\n## この issue への記録\n\npolicy a\n\n${requirementsSection}`,
+    `# issue 1: title 1\n\nbody 1\n\n# issue 12: title 12（一部の手順だけ）\n\n## この issue への記録\n\npolicy a\n\n## この issue への記録\n\npolicy b\n\n${requirementsSection}`,
   );
 });
 
