@@ -83,16 +83,22 @@ type Loaded = { failure?: string; isEmpty?: boolean };
 const UNREAD_MESSAGE =
   "保存してある一覧を読み込めませんでした。次に読み込めるまで、保存してある項目は表示されず、それまでにアプリを再起動すると、その間の追加や削除は取り消されます：";
 
+// 1 つのフックの中の read は、順番を待ったあとでも、最初の read のときの値を返す。
+// 今の値が要るところでは、古ければ読み直す update にこれを渡して読む。
+function unchanged<T>(value: T): T {
+  return value;
+}
+
 // まだ読み込めていなければ、$.store の一覧を items に足し合わせる。
 async function load($: EngineInterface, sessionId: string): Promise<Loaded> {
-  if ((await read($, owner)) !== sessionId) {
+  if ((await update($, owner, unchanged)) !== sessionId) {
     // 途中で止まっても読み直せるように、owner を最後に書く。
     await update($, unread, () => true);
     await update($, items, () => []);
     await update($, lastError, () => null);
     await update($, owner, () => sessionId);
   }
-  if (!(await read($, unread))) return {};
+  if (!(await update($, unread, unchanged))) return {};
   let stored: unknown;
   try {
     stored = await $.store.get(storeKey(sessionId));
