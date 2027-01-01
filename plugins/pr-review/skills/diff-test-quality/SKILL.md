@@ -144,8 +144,28 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 - ユニットテストで残った書き換えだけを確かめるときは、上の 1（`stryker-diff.mts` で書き換えを作る）を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。ユニットテストが workerd で動くリポジトリでは、レポートが全件 `Survived` なので `--survived` で絞れない。全件を当てた結果と、ユニットテストの `matrix.json` の両方で `survived` のものを、残った書き換えとする。
 - テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。ビルドのコマンドが型検査も実行するなら、型検査は外す。型エラーになった書き換えが、テストを実行しないまま `error` になる。
 - `--fully-parallel` を付けると、1 つのファイルの中のテストも並列に実行されて速くなる。順番に依存するテストがあるファイルには付けない。
-- 1 件ごとにブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞る。
+- 1 件ごとに Playwright とブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、下の「Playwright の実行を速くする」を使う。それでも長いときだけ、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞り、確かめていない書き換えの範囲を報告に書く。
 - 結果の読み方は、上の workerd の場合と同じ。ただし `beforeAll` の失敗は `error` にならず、その describe の最初のテストが検出したことになる。`test.describe.serial` の中で失敗したときも同じで、後ろのテストは実行されない。実行されなかったテストは、`detectsNothing` と `subsumed` に出ても無駄なテストとは限らない。
+
+#### Playwright の実行を速くする
+
+次の 1〜3 は、組み合わせて使える。Windows の小さなプロジェクト（テスト 6 件）で計ると、1 と 2 で 1 件あたり 3.1 秒が 1.5 秒になり、テストが 5 件失敗する書き換えは、3 も使うと 7.3 秒が 2.5 秒になった。
+
+1. コマンドの `npx playwright test` を `node node_modules/@playwright/test/cli.js test` にする。
+2. ブラウザーを起動したままにして、環境変数 [`PW_TEST_CONNECT_WS_ENDPOINT`](https://playwright.dev/docs/docker#remote-connection) でつなぐ。次のコマンドを worktree の直下でバックグラウンドで実行し、表示された `ws://` の URL を、`test-matrix.mts` を実行するときの `PW_TEST_CONNECT_WS_ENDPOINT` に入れる。終わったらこのプロセスを止める。
+
+   ```bash
+   node --input-type=module -e 'import { chromium } from "@playwright/test"; const server = await chromium.launchServer({ channel: "chromium" }); console.log(server.wsEndpoint());'
+   ```
+
+   - つなぐと、Playwright の設定の `channel`・`headless`・`launchOptions` は使われない。同じ値を [`launchServer`](https://playwright.dev/docs/api/class-browsertype#browser-type-launch-server) に渡す（設定に `channel` がなければ `channel` を消す）。
+   - 使えるのは、`page`・`context`・`browser` のフィクスチャを使い、ブラウザーが 1 種類のテストだけ。拡張機能のテストのように `launchPersistentContext` や `launch` を自分で呼ぶものは、つながらずに毎回起動する。
+   - ソースは実行のたびにバンドルかビルドをし直す（上のコマンドのまま）。ブラウザーと一緒に開発サーバーなどを起動したままにすると、前の書き換えの成果物を読むことがある。
+   - ページとコンテキストはテストごとに作り直されるので、Cookie やストレージは次の書き換えに残らない。無限ループになった書き換えのページも、そのテストが終わると閉じる。ブラウザーのプロセスは共有するので、落ちるとそのあとの書き換えがすべて `killed` になる。`test-matrix.mts` が終わったら、同じ環境変数のまま書き換えなしのテストを 1 回実行し、成功することを確かめる。失敗したら、ブラウザーを起動し直して最初からやり直す。
+
+3. 無駄なテストの判定（`detectsNothing`・`subsumed`）が要らないとき（`--survived` で実行するときなど）は、テストのコマンドに `-x` を付け、最初の失敗で止める。Playwright は[テストが失敗するたびにワーカーを起動し直す](https://playwright.dev/docs/test-parallel#worker-processes)ので、多くのテストが失敗する書き換えで効く。`killedBy` には、止まるまでに失敗したテストしか入らない。
+
+worktree を分けて並行に実行するときは、worktree ごとに別のファイルを `stryker-diff.mts` に渡し、テスト用のサーバー（`webServer` など）のポートも worktree ごとに変える。同じポートだと、片方がサーバーを起動できずに失敗する。[`reuseExistingServer`](https://playwright.dev/docs/test-webserver) が `true` なら、失敗せずに別の worktree のサーバーにつながり、別の書き換えの結果が混ざる。設定がポートを環境変数で受け取らないなら、その worktree の設定ファイルを書き換える（コミットしない）。
 
 ### mod のテスト（`claude plugin test`）のとき
 
