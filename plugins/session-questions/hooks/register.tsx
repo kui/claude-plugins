@@ -171,7 +171,6 @@ async function removeStored(
   } catch (error) {
     return `前のセッションの保存から項目を消せませんでした。前のセッションに戻ると、この項目がもう一度表示されることがあります：${reasonOf(error)}`;
   }
-  await forgetRemoved($, sessionId);
   return undefined;
 }
 
@@ -185,11 +184,15 @@ function write($: EngineInterface, change: Change = {}): Promise<Written> {
     );
     const gone = unsavedRemovals.map((one) => one.id);
     const sessionId = await $.session.id();
+    const other =
+      remove && remove.sessionId !== sessionId ? remove.sessionId : undefined;
     const left =
-      remove && remove.sessionId !== sessionId
-        ? await removeStored($, remove.sessionId, gone)
-        : undefined;
+      other === undefined ? undefined : await removeStored($, other, gone);
     const { failure, isEmpty } = await load($, sessionId, gone);
+    // load が items を切り替える前に止まると、前の id に戻ったときに、消した項目の残る items を保存してしまう。
+    if (other !== undefined && left === undefined) {
+      await forgetRemoved($, other);
+    }
     const list = await update($, items, (list) =>
       [...list, ...(add ? [add] : [])].filter((one) => !gone.includes(one.id)),
     );

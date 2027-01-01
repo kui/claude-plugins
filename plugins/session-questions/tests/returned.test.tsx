@@ -348,6 +348,44 @@ test("resolve が一覧を読み込む間に id が変わっても、項目を�
   expect(saved.get("items:s2")).toBe(S2);
 });
 
+for (const button of ["回答済み", "回答の選択肢"] as const) {
+  for (const stopAt of ["unread", "items"] as const) {
+    test(`「${button}」ボタンで前の id の保存から消したあと、${stopAt} を書けずに止まって元の id に戻っても、項目は戻らない`, async ($, on) => {
+      let isArmed = false;
+      let saved = new Map<string, string>();
+      on("state.set", (_, e, next) => {
+        const isRemoved = !savedTitles(saved)?.includes("Q");
+        if (isArmed && isRemoved && (e as { key: string }).key === stopAt) {
+          isArmed = false;
+          return { deny: "stopped" };
+        }
+        return next(e);
+      });
+      const env = await setUp($, on);
+      const { faults, posts, clock, go } = env;
+      saved = env.saved;
+      const q = await add($, { title: "Q", choices: ["yes"] });
+      await add($, { title: "A" });
+      const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
+
+      faults.sessionId = "s2";
+      isArmed = true;
+      const key = button === "回答済み" ? `done-${q}` : `choice-${q}-0`;
+      const pressed = ui.press({ key }).catch(() => undefined);
+      await clock.settle();
+      posts[0]?.({ text: "ok" });
+      await pressed;
+      expect(isArmed).toBe(false);
+      expect(savedTitles(saved)).toEqual(["A"]);
+
+      await go("s1");
+      expect(await titles(ui)).toEqual(["質問：A"]);
+      expect(savedTitles(saved)).toEqual(["A"]);
+      expect(saved.get("items:s2")).toBe(S2);
+    });
+  }
+}
+
 test("保存できた削除の記録と、終わった投稿の印は $.state に残さない", async ($, on) => {
   const last = new Map<string, unknown>();
   on("state.set", (_, e, next) => {
