@@ -291,7 +291,9 @@ async function answer(
       );
       if (written.unsaved !== undefined) problems.push(written.unsaved);
     } catch (error) {
-      problems.push(`一覧を更新できませんでした：${reasonOf(error)}`);
+      problems.push(
+        `一覧を更新できませんでした。この質問がもう一度表示されることがあります：${reasonOf(error)}`,
+      );
     }
     await finishAnswer(
       $,

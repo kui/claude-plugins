@@ -116,6 +116,10 @@ for (const { name, isStarted } of SWITCHES) {
     await finish();
 
     expect(toasts).toEqual(["「Q」への回答を投稿できませんでした：stopped"]);
+    // 前のセッションの失敗を、新しいセッションの一覧の上に出さない。
+    expect(await errorIn(ui)).toBe(
+      isStarted ? undefined : "「Q」への回答を投稿できませんでした：stopped",
+    );
     expect(savedTitles(saved)).toEqual(["Q", "A"]);
     expect(saved.get("items:s2")).toBe(S2);
 
@@ -254,4 +258,22 @@ test("session id が変わる前に始まった保存が遅れても、答えた
 
   expect(savedTitles(saved)).toEqual(["A", "B"]);
   expect(saved.get("items:s2")).toBe(S2);
+});
+
+test("session id が変わり、投稿のあとで id を読めなければ、質問がもう一度表示されることがあると知らせる", async ($, on) => {
+  const { faults, saved, toasts, ui, finish } = await pressAndWait($, on, [
+    "A",
+  ]);
+
+  faults.sessionId = "s2";
+  await start($);
+  faults.sessionIdFails = true;
+  await finish();
+
+  expect(toasts).toHaveLength(1);
+  expect(toasts[0]).toMatch(
+    /^「Q」への回答は投稿しましたが、一覧を更新できませんでした。この質問がもう一度表示されることがあります：.*no session/,
+  );
+  expect(await errorIn(ui)).toBeUndefined();
+  expect(savedTitles(saved)).toEqual(["Q", "A"]);
 });
