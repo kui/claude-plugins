@@ -16,7 +16,7 @@ description: レビューと指摘の修正が終わった PR の最終的な差
 
 ## モデル
 
-`~/.claude/pstack-models.md` の `fresh-approval approvers:` の行で決める（例：`fresh-approval approvers: haiku @high, sonnet @medium`）。1 つの項目が 1 つのエージェントになる。`@` のあとは effort。ファイルがないときも、ファイルにその行がないときも、`haiku @high, sonnet @medium` を使う。
+次の 2 つのエージェントに判定させる：`haiku`（effort は `high`）と `sonnet`（effort は `medium`）。
 
 ## 手順
 
@@ -43,7 +43,7 @@ node "${CLAUDE_SKILL_DIR}/prepare.mts" --pr <番号> --out <スクラッチパ�
 
 ### 2. エージェントを始める
 
-設定したモデルの数だけ、1 つのメッセージで `Agent` を同時に呼ぶ。`subagent_type: "pr-review:approver"`、`model` と `effort` は設定どおり。`prompt` には、指示文のファイルを読んで従うことだけを、出力されたパスを入れて書く。指示文は全員に同じものを渡す。指示文や差分を貼り付けない（書き写すと、このセッションの出力が増えるだけで中身は同じ）。
+「モデル」の節のエージェントを、1 つのメッセージで同時に `Agent` で呼ぶ。`subagent_type: "pr-review:approver"`、`model` と `effort` はその節のとおり。`prompt` には、指示文のファイルを読んで従うことだけを、出力されたパスを入れて書く。指示文は全員に同じものを渡す。指示文や差分を貼り付けない（書き写すと、このセッションの出力が増えるだけで中身は同じ）。
 
 `pr-review:approver`（`plugins/pr-review/agents/approver.md`）の代わりに `general-purpose` などを使わない。auto mode では、Read・Glob・Grep 以外のツールを持つエージェントに、ユーザーがこのセッションに書いたメッセージが自動で付き、経緯が伝わる。同じ理由で、`approver.md` の `tools` にほかのツールを足さない。`pr-review:approver` が見つからないときは、判定を始めず、プラグインの更新か `/reload-plugins` をユーザーに頼む。
 
