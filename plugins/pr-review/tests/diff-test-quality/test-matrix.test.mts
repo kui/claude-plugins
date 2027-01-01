@@ -249,6 +249,25 @@ test("書き換えを 1 件ずつ当て直して表を作り、ソースを元�
     assert.equal(fs.readFileSync(path.join(root, name), "utf8"), source);
 });
 
+test("--root を省略すると、今のフォルダーのソースに当て直す", (t) => {
+  const cwd = project(t, { "report.json": JSON.stringify(rerunReport()) });
+  const args = ["--report", "report.json", "--out", "out.json"];
+  const command = ["--", nodeCommand("test.mjs")];
+  const { status, stderr } = runScript(
+    "test-matrix.mts",
+    [...args, ...command],
+    {},
+    cwd,
+  );
+  assert.equal(status, 0, stderr);
+  const output: Output = JSON.parse(
+    fs.readFileSync(path.join(cwd, "out.json"), "utf8"),
+  );
+  assert.deepEqual(output.results.find((r) => r.id === "minus")?.killedBy, [
+    "adds",
+  ]);
+});
+
 test("--survived は残った書き換えだけを、--all は無視したもの以外の全部を当て直す", (t) => {
   const command = ["--", nodeCommand("test.mjs")];
   const survived = runMatrix(project(t), rerunReport(), [

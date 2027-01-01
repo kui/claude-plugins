@@ -48,10 +48,12 @@ export function runScript(
   script: string,
   args: string[],
   env: NodeJS.ProcessEnv = {},
+  cwd?: string,
 ): { status: number | null; stdout: string; stderr: string } {
   return spawnSync(process.execPath, [path.join(skillDir, script), ...args], {
     encoding: "utf8",
     env: { ...cleanEnv, ...env },
+    cwd,
   });
 }
 
