@@ -156,17 +156,20 @@ export async function runTests({
   root,
   json,
   timeoutMs,
+  env = {},
 }: {
   command: string;
   root: string;
   json: string | undefined;
   timeoutMs: number;
+  env?: NodeJS.ProcessEnv;
 }): Promise<TestRun> {
   const jsonFile = json && path.resolve(root, json);
   if (jsonFile) fs.rmSync(jsonFile, { force: true });
   lowerPriority();
   const child = spawn(command, {
     cwd: root,
+    env: { ...process.env, ...env },
     shell: true,
     detached: process.platform !== "win32",
     stdio: ["ignore", jsonFile ? "ignore" : "pipe", "ignore"],

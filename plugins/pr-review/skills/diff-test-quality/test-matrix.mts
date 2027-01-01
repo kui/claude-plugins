@@ -21,6 +21,14 @@ type Result = {
   status: string;
   killedBy: string[];
 };
+type Job = {
+  index: number;
+  file: string;
+  source: string;
+  mutant: Mutant;
+  // 当て直さない書き換えでは undefined。
+  mutated: string | undefined;
+};
 type Matrix = { tests: { name: string; label: string }[]; results: Result[] };
 
 function fail(message: string): never {
@@ -34,7 +42,7 @@ const { values: opts, positionals } = parseArgs({
     report: { type: "string" },
     out: { type: "string" },
     candidates: { type: "string" },
-    root: { type: "string", default: "." },
+    root: { type: "string", multiple: true, default: ["."] },
     timeout: { type: "string", default: "120" },
     all: { type: "boolean", default: false },
     survived: { type: "boolean", default: false },
@@ -49,15 +57,16 @@ if (
 )
   fail(
     "usage: node test-matrix.mts --report <stryker json> --out <json> [--candidates <file>]\n" +
-      "         [[--root <dir>] [--timeout <s>] [--all | --survived] [--json <vitest/jest/playwright json report>] -- <test command>]",
+      "         [[--root <dir>]... [--timeout <s>] [--all | --survived] [--json <vitest/jest/playwright json report>] -- <test command>]",
   );
-const root = path.resolve(opts.root);
-const run = () =>
+const roots = opts.root.map((root) => path.resolve(root));
+const run = (root: string) =>
   runTests({
     command,
     root,
     json: opts.json,
     timeoutMs: Number(opts.timeout) * 1000,
+    env: { TEST_MATRIX_INDEX: String(roots.indexOf(root)) },
   });
 
 // レポートの status のうち、どのテストが書き換えを検出したのか決められず、判定から外すもの。
@@ -122,26 +131,91 @@ function shouldRerun({ status }: Mutant): boolean {
   return status === "Killed";
 }
 
+// ほかの worktree に書き換えが残っている間も投げるので、fail() のようにその場で終わらせない。
+class SourceMismatch extends Error {}
+
+const inRoot = (root: string, message: string) =>
+  roots.length > 1 ? `${root}: ${message}` : message;
+
+function checkSource(file: string, source: string): void {
+  for (const root of roots)
+    if (fs.readFileSync(path.join(root, file), "utf8") !== source)
+      throw new SourceMismatch(
+        inRoot(root, `${file} differs from the source in the report.`),
+      );
+}
+
+function checkRoots(report: Report): void {
+  const unique = (paths: string[]) => new Set(paths).size === paths.length;
+  if (!unique(roots.map((root) => fs.realpathSync.native(root))))
+    fail("each --root must be a different directory.");
+  const { json } = opts;
+  if (json && !unique(roots.map((root) => path.resolve(root, json))))
+    fail("--json must be a path inside each --root.");
+  for (const [file, { source }] of Object.entries(report.files))
+    checkSource(file, source);
+}
+
+async function runBaselines(): Promise<Matrix["tests"]> {
+  // 同時に実行して、ポートの取り合いなど、並行にしたときだけ起きる失敗も見つける。
+  const baselines = await Promise.all(roots.map(run));
+  const passed = baselines.map((baseline, i) => {
+    const tests = baseline.tests.filter((t) => t.ok && !t.skipped);
+    if (baseline.timeout || baseline.status !== 0 || tests.length === 0)
+      fail(
+        inRoot(
+          roots[i] ?? "",
+          "baseline run must pass and print TAP or claude plugin test output (or write --json); fix that first.",
+        ),
+      );
+    return tests;
+  });
+  const [first = [], ...others] = passed;
+  const labels = new Set(first.map((t) => t.label));
+  others.forEach((tests, i) => {
+    const theirs = new Set(tests.map((t) => t.label));
+    const different =
+      [...labels].find((label) => !theirs.has(label)) ??
+      [...theirs].find((label) => !labels.has(label));
+    if (different !== undefined)
+      fail(
+        `the baseline runs in ${roots[0]} and ${roots[i + 1]} passed different tests: ${different}`,
+      );
+  });
+  return first;
+}
+
+function* createJobs(report: Report): Generator<Job, void> {
+  let index = 0;
+  for (const [file, { source, mutants }] of Object.entries(report.files)) {
+    checkSource(file, source);
+    const applyMutant = createMutantApplier(roots[0] ?? ".", file, source);
+    for (const mutant of mutants) {
+      if (mutant.status === "Ignored") continue;
+      let mutated: string | undefined;
+      if (shouldRerun(mutant)) mutated = applyMutant(mutant);
+      else if (!EXCLUDED.includes(mutant.status)) continue;
+      yield { index: index++, file, source, mutant, mutated };
+    }
+  }
+}
+
 async function rerunMutants(report: Report): Promise<Matrix> {
-  const baseline = await run();
-  const tests = baseline.tests.filter((t) => t.ok && !t.skipped);
-  if (baseline.timeout || baseline.status !== 0 || tests.length === 0)
-    fail(
-      "baseline run must pass and print TAP or claude plugin test output (or write --json); fix that first.",
-    );
+  if (roots.length > 1) checkRoots(report);
+  const tests = await runBaselines();
   const known = new Set(tests.map((t) => t.label));
 
   async function rerun(
-    file: string,
-    source: string,
-    mutated: string,
-    m: Mutant,
+    root: string,
+    { file, source, mutant, mutated }: Job,
   ): Promise<Result> {
+    if (mutated === undefined)
+      return toResult(file, source, mutant, mutant.status.toLowerCase(), []);
     const target = path.join(root, file);
     fs.writeFileSync(target, mutated);
     let outcome: TestRun;
     try {
-      outcome = await run();
+      outcome = await run(root);
     } finally {
       fs.writeFileSync(target, source);
     }
@@ -153,33 +227,33 @@ async function rerunMutants(report: Report): Promise<Matrix> {
     if (outcome.timeout) status = "timeout";
     else if (outcome.status === 0) status = "survived";
     else if (killedBy.length === 0) status = "error";
-    return toResult(file, source, m, status, killedBy);
+    return toResult(file, source, mutant, status, killedBy);
   }
 
   const results: Result[] = [];
-  for (const [file, { source, mutants }] of Object.entries(report.files)) {
-    if (fs.readFileSync(path.join(root, file), "utf8") !== source)
-      fail(`${file} differs from the source in the report.`);
-    const applyMutant = createMutantApplier(root, file, source);
-    for (const m of mutants) {
-      if (m.status === "Ignored") continue;
-      let result: Result;
-      if (shouldRerun(m)) result = await rerun(file, source, applyMutant(m), m);
-      else if (EXCLUDED.includes(m.status))
-        result = toResult(file, source, m, m.status.toLowerCase(), []);
-      else continue;
-      results.push(result);
+  const jobs = createJobs(report);
+  // 1 つのジェネレーターから取り合う。どこかで例外が出るとジェネレーターも終わり、ほかの worktree は次を始めない。
+  const workers = roots.map(async (root) => {
+    for (const job of jobs) {
+      const result = await rerun(root, job);
+      results[job.index] = result;
       console.log(
-        `${file}:${result.line} #${m.id} ${result.status} ${result.killedBy.length}`,
+        `${result.file}:${result.line} #${result.id} ${result.status} ${result.killedBy.length}`,
       );
     }
-  }
+  });
+  // 先に終了すると、実行中の worktree のソースが書き換わったまま残る。
+  for (const settled of await Promise.allSettled(workers))
+    if (settled.status === "rejected") throw settled.reason;
   return { tests, results };
 }
 
 const report: Report = JSON.parse(fs.readFileSync(opts.report, "utf8"));
 const { tests, results } = command
-  ? await rerunMutants(report)
+  ? await rerunMutants(report).catch((error: unknown) => {
+      if (error instanceof SourceMismatch) fail(error.message);
+      throw error;
+    })
   : readKilledBy(report);
 
 // describe とテストの名前のつなぎ方はランナーで違う（vitest 5 は " > "、jest と mocha は空白）ので、そろえて比べる。

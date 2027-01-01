@@ -115,7 +115,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree> \
   -- "npx vitest run --project <プロジェクト> --reporter=json --outputFile=vt.json"
 ```
 
-結果の `results[]` の `status` を、手順 3・4 で Stryker の状態の代わりに読む（`survived` が `Survived`、`killed` が `Killed`、`timeout` が `Timeout`）。`error` は、テストを読み込めないか、`beforeAll` などテスト以外の場所で失敗したもの。書き換えは検出できているのでテストの不足に数えないが、どのテストが検出したかは分からない。`detectsNothing`・`subsumed` も同時に出るので、手順 5 では実行し直さずこの結果を使う。1 件ごとにテストを実行するので、200 件で 20 分ほどかかる。バックグラウンドで実行する。
+結果の `results[]` の `status` を、手順 3・4 で Stryker の状態の代わりに読む（`survived` が `Survived`、`killed` が `Killed`、`timeout` が `Timeout`）。`error` は、テストを読み込めないか、`beforeAll` などテスト以外の場所で失敗したもの。書き換えは検出できているのでテストの不足に数えないが、どのテストが検出したかは分からない。`detectsNothing`・`subsumed` も同時に出るので、手順 5 では実行し直さずこの結果を使う。1 件ごとにテストを実行するので、200 件で 20 分ほどかかる。バックグラウンドで実行する。長いときは、下の「`test-matrix.mts` を複数の worktree で並行に実行する」を使う。
 
 ### Playwright のテストで確かめるとき
 
@@ -144,7 +144,7 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 - ユニットテストで残った書き換えだけを確かめるときは、上の 1（`stryker-diff.mts` で書き換えを作る）を飛ばす。ユニットテストで作ったレポートを `--report` に渡し、`--all` の代わりに `--survived` を付ける。`detectsNothing` と `subsumed` は、残った書き換えだけで判定した結果なので使わない。ユニットテストが workerd で動くリポジトリでは、レポートが全件 `Survived` なので `--survived` で絞れない。全件を当てた結果と、ユニットテストの `matrix.json` の両方で `survived` のものを、残った書き換えとする。
 - テストがソースを直接読み込む（実行のたびにバンドルする）なら、上のコマンドのままでよい。ビルドした成果物を読み込むなら、コマンドを `<ビルドのコマンド> && npx playwright test …` にする。ビルドを忘れると、すべて `survived` になる。ビルドのコマンドが型検査も実行するなら、型検査は外す。型エラーになった書き換えが、テストを実行しないまま `error` になる。
 - `--fully-parallel` を付けると、1 つのファイルの中のテストも並列に実行されて速くなる。順番に依存するテストがあるファイルには付けない。
-- 1 件ごとに Playwright とブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、下の「Playwright の実行を速くする」を使う。それでも長いときだけ、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞り、確かめていない書き換えの範囲を報告に書く。
+- 1 件ごとに Playwright とブラウザーを起動し直すので時間がかかる。先に書き換えなしで 1 回実行し、かかった時間 × 書き換えの件数で見積もる。長すぎるときは、下の「Playwright の実行を速くする」と「`test-matrix.mts` を複数の worktree で並行に実行する」を使う。それでも長いときだけ、`stryker-diff.mts` に渡すファイルや、実行するテストファイルを絞り、確かめていない書き換えの範囲を報告に書く。
 - 結果の読み方は、上の workerd の場合と同じ。ただし `beforeAll` の失敗は `error` にならず、その describe の最初のテストが検出したことになる。`test.describe.serial` の中で失敗したときも同じで、後ろのテストは実行されない。実行されなかったテストは、`detectsNothing` と `subsumed` に出ても無駄なテストとは限らない。
 
 #### Playwright の実行を速くする
@@ -166,8 +166,6 @@ Stryker には Playwright のランナーがない。書き換えを環境変数
 
 3. 無駄なテストの判定（`detectsNothing`・`subsumed`）が要らないとき（`--survived` で実行するときなど）は、テストのコマンドに `-x` を付け、最初の失敗で止める。Playwright は[テストが失敗するたびにワーカーを起動し直す](https://playwright.dev/docs/test-parallel#worker-processes)ので、多くのテストが失敗する書き換えで効く。`killedBy` には、止まるまでに失敗したテストしか入らない。
 
-worktree を分けて並行に実行するときは、worktree ごとに別のファイルを `stryker-diff.mts` に渡し、テスト用のサーバー（`webServer` など）のポートも worktree ごとに変える。同じポートだと、片方がサーバーを起動できずに失敗する。[`reuseExistingServer`](https://playwright.dev/docs/test-webserver) が `true` なら、失敗せずに別の worktree のサーバーにつながり、別の書き換えの結果が混ざる。設定がポートを環境変数で受け取らないなら、その worktree の設定ファイルを書き換える（コミットしない）。
-
 ### mod のテスト（`claude plugin test`）のとき
 
 Stryker には `claude plugin test` のランナーがない。command ランナーに渡しても、書き換えを切り替える環境変数が mod のコードに届かず、すべて `Survived` になる。上の workerd の場合と同じく、Stryker では書き換えを作るだけにして、`test-matrix.mts` で 1 件ずつ当てる。`test-matrix.mts` は `claude plugin test` の出力をそのまま読むので、`--json` は渡さない。出力の形とここに書いた挙動は、Claude Code 2.1.330 で確かめた。
@@ -185,7 +183,26 @@ mod のテストはソースを `import` せずにプラグインごと読み込
      -- "bun run claude plugin test <mod のフォルダ>"
    ```
 
-結果の読み方は、上の workerd の場合と同じ。処理されなかった Promise の reject など、テストの外の失敗だけになった書き換えも `error` になる。1 件ごとにテストを実行するので、バックグラウンドで実行する。
+結果の読み方は、上の workerd の場合と同じ。処理されなかった Promise の reject など、テストの外の失敗だけになった書き換えも `error` になる。1 件ごとにテストを実行するので、バックグラウンドで実行する。長いときは、下の「`test-matrix.mts` を複数の worktree で並行に実行する」を使う。
+
+### `test-matrix.mts` を複数の worktree で並行に実行する
+
+書き換えを 1 件ずつ当てるのに時間がかかるときは、`--root` を複数回渡す。書き換えを worktree に分担して並行に当て、結果を 1 つにまとめて判定する。1 ファイルの差分でも分担でき、`--out` の結果は worktree が 1 つのときと同じになる。
+
+```bash
+node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree 1> --root <worktree 2> \
+  --report <worktree 1>/reports/mutation.json --out <スクラッチパッド>/matrix.json \
+  --candidates <「1. 対象を決める」で作ったファイル> -- "<テストのコマンド>"
+```
+
+- どの worktree も同じコミットから作り、「0. 準備」の手順で依存と Stryker を入れる。`test-matrix.mts` が読む Stryker は最初の `--root` のものだけだが、入れるものが違うと、テストの結果が worktree で変わることがある。`stryker-diff.mts` は、そのうち 1 つで 1 回だけ実行する。
+- 始める前に、書き換えなしのテストを全部の worktree で同時に実行する。1 つでも失敗するか、成功したテストが worktree で違えば、書き換えを当てずに止まる。
+- テスト用のサーバー（`webServer` など）のポートは、worktree ごとに変える。同じポートだと、片方がサーバーを起動できずに失敗する。[`reuseExistingServer`](https://playwright.dev/docs/test-webserver) が `true` なら、失敗せずに別の worktree のサーバーにつながり、別の書き換えの結果が混ざる。
+  - テストのコマンドには、`--root` の順番（0 から）が環境変数 `TEST_MATRIX_INDEX` で渡る。ポートを環境変数 `PORT` で受け取るなら、コマンドを `PORT=300$TEST_MATRIX_INDEX npx playwright test …`（Windows では `set PORT=300%TEST_MATRIX_INDEX%&& npx playwright test …`）にする。bash が `$TEST_MATRIX_INDEX` を先に展開しないように、`--` のあとは `"` ではなく `'` で囲む。
+  - ポートを環境変数で受け取らないなら、worktree ごとに設定ファイルを書き換える（コミットしない）。
+- `--json` と、テストのコマンドがレポートを書くパスは、相対パスにする（worktree ごとのパスになる）。
+- テストは優先度を下げて実行するので、CPU を使い切っても PC の操作は優先される。メモリーとディスクの取り合いは防げないので、worktree は 2〜4 個にする。「Playwright のテストで確かめるとき」の 2 の `--workers=25%` は worktree ごとに効くので、worktree の数で割った値にする。
+- CPU を取り合うとテストが遅くなり、`timeout` が増えることがある。`timeout` になった書き換えがあれば、`--timeout` を延ばすか worktree を減らして確かめ直す。
 
 ## 3. テストの不足を読む
 
