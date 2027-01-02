@@ -16,6 +16,8 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 ## 0. 準備
 
 - 対象の PR の head から、自分専用の worktree をスクラッチパッドに作る（`git worktree add --detach <dir> origin/<branch>`）。子セッションや自分の作業ツリーでは実行しない。終わったら `git worktree remove --force <dir>` で消す。
+  - Windows では、スクラッチパッドではなく、リポジトリの外の短いパス（`~/dtq-1` など）に作る。スクラッチパッドの下では Stryker の依存のパスが 260 文字を超え、起動が `ERR_PACKAGE_IMPORT_NOT_DEFINED`（`Package import specifier "#identifier" is not defined`）で止まる。リポジトリの中（`.claude/worktrees/` など）は、git で無視されていないと未追跡のファイルになり、外側のテストや lint に拾われることもあるので使わない。
+  - `git worktree remove --force` が `Filename too long` で失敗すると、worktree の登録だけが消えてフォルダーが残る。残ったフォルダーは `node -e 'fs.rmSync(process.argv[1], { recursive: true })' <dir>` で消す。
 - 対象のリポジトリの lockfile に合うコマンドで、依存を入れてから Stryker を入れる。`<Stryker>` は `@stryker-mutator/core@<版> <ランナー>@<版>` で、版は公開から 2 週間以上たったものにする（`npm view <pkg> time`）。
 
   | lockfile            | 依存                                              | Stryker                                        |
@@ -45,7 +47,7 @@ description: PR の差分に対するテストの質を、ミューテーショ�
 
 どのテストも通らないファイル（エントリーポイントなど。`grep -rn "<ファイル名>" test` で確かめる）は、`NoCoverage` にしかならないので対象から外し、「テストで確かめていない差分」として報告に書く。
 
-判定の対象にするテストは、差分で追加・変更したテストにする。差分の追加行から `test("…")`・`it("…")` の名前を拾い、`describe` の名前と `" > "` でつないだ完全な名前（例：`clamp > 下限`）を 1 行ずつファイルに書く（手順 5 の `--candidates`）。
+判定の対象にするテストは、差分で追加・変更したテストにする。差分の追加行から `test("…")`・`it("…")` の名前を拾い、`describe` の名前と `" > "` でつないだ完全な名前（例：`clamp > 下限`）を 1 行ずつファイルに書く（手順 5 の `--candidates`）。どのランナーでも、テストファイルのパスは付けない。`detectsNothing` などの結果に出る名前には先頭にパスが付くことがあるので、そこから写すときは外す。
 
 ## 2. Stryker を実行する
 
@@ -195,7 +197,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" --all --root <worktree 1> --root <wor
   --candidates <「1. 対象を決める」で作ったファイル> -- "<テストのコマンド>"
 ```
 
-- どの worktree も同じコミットから作り、「0. 準備」の手順で依存と Stryker を入れる。`test-matrix.mts` が読む Stryker は最初の `--root` のものだけだが、入れるものが違うと、テストの結果が worktree で変わることがある。`stryker-diff.mts` は、そのうち 1 つで 1 回だけ実行する。
+- どの worktree も、「0. 準備」の手順で同じコミットから作り、依存と Stryker を入れる。`test-matrix.mts` が読む Stryker は最初の `--root` のものだけだが、入れるものが違うと、テストの結果が worktree で変わることがある。`stryker-diff.mts` は、そのうち 1 つで 1 回だけ実行する。
 - 始める前に、書き換えなしのテストを全部の worktree で同時に実行する。1 つでも失敗するか、成功したテストが worktree で違えば、書き換えを当てずに止まる。
 - テストを足したり直したりして実行し直すときは、全部の worktree に同じ変更を入れる。見つかるのは、成功したテストの名前と件数の違いと、書き換えるソースの違いだけ。名前が同じで中身だけが違うテストや、ほかのファイルの違いは見つからず、worktree で違う結果が混ざる。
 - テスト用のサーバー（`webServer` など）のポートは、worktree ごとに変える。同じポートだと、片方がサーバーを起動できずに失敗する。[`reuseExistingServer`](https://playwright.dev/docs/test-webserver) が `true` なら、失敗せずに別の worktree のサーバーにつながり、別の書き換えの結果が混ざる。
@@ -237,7 +239,7 @@ node "${CLAUDE_SKILL_DIR}/test-matrix.mts" \
   -- "<node の絶対パス> --import tsx --test --test-reporter=tap --test-timeout=10000 <テストファイル…>"
 ```
 
-- `notFound`：候補のうち、実行したテストに同じ名前がないもの。名前の書き間違いか、テストが実行されていない。直して実行し直すまで、そのテストは判定できていない。`test.each` の名前は、展開後の名前で書く。
+- `notFound`：候補のうち、実行したテストに同じ名前がないもの。名前の書き間違いか、先頭にテストファイルのパスを付けたか、テストが実行されていない。直して実行し直すまで、そのテストは判定できていない。`test.each` の名前は、展開後の名前で書く。
 - `detectsNothing`：差分のコードのどの書き換えでも失敗しないテスト。差分のコードについては何も守っていない（ほかのコードを守っている可能性はあるので、そのテストが何を呼んでいるかを読んで報告に書く）。
 - `subsumed`：失敗させる書き換えの集合が、別のテストの集合に含まれるテスト。`equal: true` なら互いに同じ集合。
 - `excluded` は判定から外した書き換え。
