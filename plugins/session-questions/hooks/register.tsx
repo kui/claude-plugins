@@ -39,6 +39,12 @@ const unread = atom(
   false,
 );
 
+// owner のセッションの保存が $.store にないと確かめられている。unread が true の間は使わない。
+const absent = atom(
+  { plugin: "session-questions", key: "absent" } as const,
+  false,
+);
+
 // 回答の投稿を待つ間、隠しておく項目。items と分けて持ち、別のセッションへ移って戻っても隠したままにする。
 const sending = atom(
   { plugin: "session-questions", key: "sending" } as const,
@@ -50,6 +56,9 @@ const removed = atom(
   { plugin: "session-questions", key: "removed" } as const,
   [],
 );
+
+// 足したことを、まだ $.store に保存できていない項目。$.store から読み直したときに、一覧へ足し合わせるために使う。
+const added = atom({ plugin: "session-questions", key: "added" } as const, []);
 
 // 投稿を待ったままワーカーが起動し直されても $.state は残る。前のモジュールの印を無視して、質問を表示に戻す。
 const INSTANCE = Math.random().toString(36).slice(2);
@@ -96,9 +105,6 @@ type Written = {
   left?: string | undefined;
 };
 
-// failure は読み込めなかった理由。isEmpty は、読み込んだ結果、保存した一覧がなかったこと。
-type Loaded = { failure?: string; isEmpty?: boolean };
-
 const UNREAD_MESSAGE =
   "保存してある一覧を読み込めませんでした。次に読み込めるまで、保存してある項目は表示されず、それまでにアプリを再起動すると、その間の追加や削除は取り消されます：";
 
@@ -109,11 +115,12 @@ function unchanged<T>(value: T): T {
 }
 
 // まだ読み込めていなければ、$.store の一覧から gone の項目を除いて items に足し合わせる。
+// 読み込めなければ理由を返す。
 async function load(
   $: EngineInterface,
   sessionId: string,
   gone: readonly string[],
-): Promise<Loaded> {
+): Promise<string | undefined> {
   if ((await update($, owner, unchanged)) !== sessionId) {
     // 途中で止まっても読み直せるように、owner を最後に書く。
     await update($, unread, () => true);
@@ -121,12 +128,12 @@ async function load(
     await update($, lastError, () => null);
     await update($, owner, () => sessionId);
   }
-  if (!(await update($, unread, unchanged))) return {};
+  if (!(await update($, unread, unchanged))) return undefined;
   let stored: unknown;
   try {
     stored = await $.store.get(storeKey(sessionId));
   } catch (error) {
-    return { failure: reasonOf(error) };
+    return reasonOf(error);
   }
   if (Array.isArray(stored)) {
     const saved = (stored as Item[]).filter((one) => !gone.includes(one.id));
@@ -140,8 +147,9 @@ async function load(
   await update($, lastError, (message) =>
     message?.includes(UNREAD_MESSAGE) ? null : message,
   );
+  await update($, absent, () => stored === undefined);
   await update($, unread, () => false);
-  return { isEmpty: stored === undefined };
+  return undefined;
 }
 
 async function forgetRemoved(
@@ -188,14 +196,23 @@ function write($: EngineInterface, change: Change = {}): Promise<Written> {
       remove && remove.sessionId !== sessionId ? remove.sessionId : undefined;
     const left =
       other === undefined ? undefined : await removeStored($, other, gone);
-    const { failure, isEmpty } = await load($, sessionId, gone);
+    const failure = await load($, sessionId, gone);
+    // 消した項目を added に残したまま removed から外すと、読み直したときに復活する。
+    const unsavedAdditions = await update($, added, (all) => [
+      ...all.filter((one) => !gone.includes(one.item.id)),
+      ...(add ? [{ sessionId, item: add }] : []),
+    ]);
     // load が items を切り替える前に止まると、前の id に戻ったときに、消した項目の残る items を保存してしまう。
     if (other !== undefined && left === undefined) {
       await forgetRemoved($, other);
     }
-    const list = await update($, items, (list) =>
-      [...list, ...(add ? [add] : [])].filter((one) => !gone.includes(one.id)),
-    );
+    const additions = unsavedAdditions
+      .filter((one) => one.sessionId === sessionId)
+      .map((one) => one.item);
+    const list = await update($, items, (list) => [
+      ...list.filter((one) => !gone.includes(one.id)),
+      ...additions.filter((one) => !list.some((x) => x.id === one.id)),
+    ]);
     if (list.length === 0) await update($, bandExpanded, () => false);
     const visible = shown(list, await update($, sending, unchanged));
     const result: Written = { sessionId, list, visible, left };
@@ -205,13 +222,22 @@ function write($: EngineInterface, change: Change = {}): Promise<Written> {
     const key = storeKey(sessionId);
     try {
       // 投稿を待っている項目も保存し、待つ間にアプリが終了しても戻るようにする。
-      if (list.length > 0) await $.store.set(key, list);
-      else if (!isEmpty) await $.store.delete(key);
+      if (list.length > 0) {
+        // 失敗を返した set も書き込んでいることがあるので、呼ぶ前に書き換える。
+        await update($, absent, () => false);
+        await $.store.set(key, list);
+      } else if (!(await update($, absent, unchanged))) {
+        await $.store.delete(key);
+      }
     } catch (error) {
       // 次に保存できれば一覧全体が書かれるので、その後もこの文が誤りにならない書き方にする。
       const unsaved = `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、保存できていない追加や削除は取り消されます：${reasonOf(error)}`;
       return { ...result, unsaved };
     }
+    if (list.length === 0) await update($, absent, () => true);
+    await update($, added, (all) =>
+      all.filter((one) => one.sessionId !== sessionId),
+    );
     await forgetRemoved($, sessionId);
     return result;
   });

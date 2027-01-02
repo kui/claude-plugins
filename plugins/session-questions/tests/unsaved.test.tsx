@@ -200,9 +200,10 @@ test("再読み込みで store.delete に失敗したら、空の一覧にエラ
   const toasts = hookToast(on);
   await start($);
   const a = await add($, { title: "A" });
+  faults.delete = true;
   await call($, { action: "resolve", id: a });
 
-  faults.delete = true;
+  toasts.length = 0;
   pane.length = 0;
   await start($);
 
@@ -212,6 +213,84 @@ test("再読み込みで store.delete に失敗したら、空の一覧にエラ
   const ui = await $.ui.mount({ ...PANE, surface: "desktop" });
   expect(await errorIn(ui)).toBe(toasts[0]);
 });
+
+for (const { name, isDeleted } of [
+  { name: "保存した一覧がないと読み込みで分かった", isDeleted: false },
+  { name: "保存した一覧を消した", isDeleted: true },
+]) {
+  test(`${name}あとの再読み込みは、store.delete に失敗する状態でもエラーを出さない`, async ($, on) => {
+    const faults: Faults = {};
+    const pane = hookSession(on, faults);
+    fakeStore(on, faults);
+    const toasts = hookToast(on);
+    await start($);
+    if (isDeleted) {
+      const a = await add($, { title: "A" });
+      await call($, { action: "resolve", id: a });
+    }
+
+    faults.delete = true;
+    pane.length = 0;
+    await start($);
+
+    expect(toasts).toEqual([]);
+    expect(pane).toEqual([]);
+  });
+}
+
+test("失敗を返した store.set が実際には書いた一覧も、空になったら消す", async ($, on) => {
+  const faults: Faults = { set: true };
+  hookSession(on, faults);
+  const saved = fakeStore(on, faults);
+  hookToast(on);
+  await start($);
+  const a = await add($, { title: "A" });
+  saved.set(
+    "items:s1",
+    JSON.stringify([
+      { id: a, kind: "question", title: "A", createdAt: "2026-12-02" },
+    ]),
+  );
+
+  await call($, { action: "resolve", id: a });
+
+  expect(saved.has("items:s1")).toBe(false);
+});
+
+for (const isStopped of [false, true]) {
+  test(`消せなかった一覧は、保存のない別の id へ移って戻ったときに消す${isStopped ? "（戻る途中で absent を書けずに止まった場合）" : ""}`, async ($, on) => {
+    let isArmed = false;
+    on("state.set", (_, e, next) => {
+      if (isArmed && (e as { key: string }).key === "absent") {
+        isArmed = false;
+        return { deny: "stopped" };
+      }
+      return next(e);
+    });
+    const faults: Faults = {};
+    hookSession(on, faults);
+    const saved = fakeStore(on, faults);
+    hookToast(on);
+    await start($);
+    const a = await add($, { title: "A" });
+    faults.delete = true;
+    await call($, { action: "resolve", id: a });
+    faults.sessionId = "s2";
+    await start($);
+    expect(savedTitles(saved)).toEqual(["A"]);
+
+    delete faults.delete;
+    faults.sessionId = "s1";
+    if (isStopped) {
+      isArmed = true;
+      await start($).catch(() => undefined);
+      expect(isArmed).toBe(false);
+    }
+    await start($);
+
+    expect(saved.has("items:s1")).toBe(false);
+  });
+}
 
 test("保存した一覧を戻すときに store.set に失敗したら、戻した一覧にエラーを出す", async ($, on) => {
   const faults: Faults = { set: true };
