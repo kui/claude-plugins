@@ -187,3 +187,28 @@ test("保存できていない前の id の項目を消す途中で added を書
   expect(await titles(ui)).toEqual(["質問：A"]);
   expect(savedTitles(saved)).toEqual(["A"]);
 });
+
+test("一覧の切り替えに失敗して追加できなかった項目は、あとから現れない", async ($, on) => {
+  let isArmed = false;
+  on("state.set", (_, e, next) => {
+    if (isArmed && (e as { key: string }).key === "owner") {
+      isArmed = false;
+      return { deny: "stopped" };
+    }
+    return next(e);
+  });
+  const { faults, saved } = await setUp($, on);
+  await start($);
+
+  faults.sessionId = "s2";
+  isArmed = true;
+  const failed = await call($, { action: "add", title: "B" }).catch(
+    () => undefined,
+  );
+  expect(isArmed).toBe(false);
+  expect(failed?.result).toBeUndefined();
+
+  await add($, { title: "C" });
+  expect(savedTitles(saved, "s2")).toEqual(["C"]);
+  expect(savedTitles(saved)).toEqual(["A"]);
+});
