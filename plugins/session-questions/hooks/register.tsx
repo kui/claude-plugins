@@ -6,7 +6,7 @@ import type {
   RenderSurface,
 } from "claude-code";
 
-import type { Item, ItemKind, Removal, Sending } from "../types";
+import type { Addition, Item, ItemKind, Removal, Sending } from "../types";
 
 const PANE = "session-questions";
 const TITLE = "このセッションの質問";
@@ -114,7 +114,7 @@ function unchanged<T>(value: T): T {
   return value;
 }
 
-// まだ読み込めていなければ、$.store の一覧から gone の項目を除いて items に足し合わせる。
+// まだ読み込めていなければ、$.store の一覧と added から gone の項目を除いて items に足し合わせる。
 // 読み込めなければ理由を返す。
 async function load(
   $: EngineInterface,
@@ -129,6 +129,16 @@ async function load(
     await update($, owner, () => sessionId);
   }
   if (!(await update($, unread, unchanged))) return undefined;
+  const unsaved = (await update($, added, unchanged))
+    .filter((one) => one.sessionId === sessionId)
+    .map((one) => one.item);
+  // $.store を読み込めなくても、保存できていない項目は表示する。
+  await update($, items, (list) => [
+    ...list,
+    ...unsaved.filter(
+      (one) => !gone.includes(one.id) && !list.some((x) => x.id === one.id),
+    ),
+  ]);
   let stored: unknown;
   try {
     stored = await $.store.get(storeKey(sessionId));
@@ -152,12 +162,32 @@ async function load(
   return undefined;
 }
 
-async function forgetRemoved(
+// sessionId の保存に合わせて、isSettled の追加と、その id の削除の記録を消す。
+async function forget(
   $: EngineInterface,
   sessionId: string,
+  isSettled: (one: Addition) => boolean,
 ): Promise<void> {
+  try {
+    await update($, added, (all) => all.filter((one) => !isSettled(one)));
+  } catch {
+    // 消した項目を added に残したまま removed から外すと復活するので、両方残して次の保存で消す。
+    return;
+  }
   await update($, removed, (all) =>
     all.filter((one) => one.sessionId !== sessionId),
+  );
+}
+
+// 保存できなかった追加を記録する。項目は items にあるので、記録に失敗しても追加は失敗にしない。
+async function remember(
+  $: EngineInterface,
+  sessionId: string,
+  item: Item | undefined,
+): Promise<void> {
+  if (item === undefined) return;
+  await update($, added, (all) => [...all, { sessionId, item }]).catch(
+    () => {},
   );
 }
 
@@ -197,26 +227,18 @@ function write($: EngineInterface, change: Change = {}): Promise<Written> {
     const left =
       other === undefined ? undefined : await removeStored($, other, gone);
     const failure = await load($, sessionId, gone);
-    // 消した項目を added に残したまま removed から外すと、読み直したときに復活する。
-    const unsavedAdditions = await update($, added, (all) => [
-      ...all.filter((one) => !gone.includes(one.item.id)),
-      ...(add ? [{ sessionId, item: add }] : []),
-    ]);
     // load が items を切り替える前に止まると、前の id に戻ったときに、消した項目の残る items を保存してしまう。
     if (other !== undefined && left === undefined) {
-      await forgetRemoved($, other);
+      await forget($, other, (one) => gone.includes(one.item.id));
     }
-    const additions = unsavedAdditions
-      .filter((one) => one.sessionId === sessionId)
-      .map((one) => one.item);
-    const list = await update($, items, (list) => [
-      ...list.filter((one) => !gone.includes(one.id)),
-      ...additions.filter((one) => !list.some((x) => x.id === one.id)),
-    ]);
+    const list = await update($, items, (list) =>
+      [...list, ...(add ? [add] : [])].filter((one) => !gone.includes(one.id)),
+    );
     if (list.length === 0) await update($, bandExpanded, () => false);
     const visible = shown(list, await update($, sending, unchanged));
     const result: Written = { sessionId, list, visible, left };
     if (failure !== undefined) {
+      await remember($, sessionId, add);
       return { ...result, unsaved: `${UNREAD_MESSAGE}${failure}` };
     }
     const key = storeKey(sessionId);
@@ -230,15 +252,16 @@ function write($: EngineInterface, change: Change = {}): Promise<Written> {
         await $.store.delete(key);
       }
     } catch (error) {
+      await remember($, sessionId, add);
       // 次に保存できれば一覧全体が書かれるので、その後もこの文が誤りにならない書き方にする。
       const unsaved = `一覧を保存できませんでした。次に保存できるまでにアプリを再起動すると、保存できていない追加や削除は取り消されます：${reasonOf(error)}`;
       return { ...result, unsaved };
     }
-    if (list.length === 0) await update($, absent, () => true);
-    await update($, added, (all) =>
-      all.filter((one) => one.sessionId !== sessionId),
-    );
-    await forgetRemoved($, sessionId);
+    // 書けなくても、次の空の一覧で delete をもう一度呼ぶだけで済む。
+    if (list.length === 0) {
+      await update($, absent, () => true).catch(() => {});
+    }
+    await forget($, sessionId, (one) => one.sessionId === sessionId);
     return result;
   });
   writing = written.catch(() => {});

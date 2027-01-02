@@ -212,3 +212,127 @@ test("一覧の切り替えに失敗して追加できなかった項目は、�
   expect(savedTitles(saved, "s2")).toEqual(["C"]);
   expect(savedTitles(saved)).toEqual(["A"]);
 });
+
+// 次の 1 回だけ、key への state.set を失敗させる。
+function stopOnce(on: Parameters<TestBody>[1]): { key?: string } {
+  const stop: { key?: string } = {};
+  on("state.set", (_, e, next) => {
+    if ((e as { key: string }).key !== stop.key) return next(e);
+    delete stop.key;
+    return { deny: "stopped" };
+  });
+  return stop;
+}
+
+test("items を書けずに追加できなかった項目は、やり直しても二重にならない", async ($, on) => {
+  const stop = stopOnce(on);
+  const { saved } = await setUp($, on);
+  await start($);
+
+  stop.key = "items";
+  const failed = await call($, { action: "add", title: "B" }).catch(
+    () => undefined,
+  );
+  expect(stop.key).toBeUndefined();
+  expect(failed?.result).toBeUndefined();
+  await add($, { title: "B" });
+
+  expect(savedTitles(saved)).toEqual(["A", "B"]);
+});
+
+for (const key of ["added", "items", "absent", "unread"]) {
+  test(`元の id に戻る途中で ${key} を書けなくても、保存できていない項目は list に出て、resolve で消せる`, async ($, on) => {
+    const stop = stopOnce(on);
+    const { faults, saved, go } = await setUp($, on);
+    await start($);
+    faults.set = true;
+    const b = await add($, { title: "B" });
+    delete faults.set;
+    await go("s2");
+
+    stop.key = key;
+    await go("s1").catch(() => undefined);
+    expect(stop.key).toBeUndefined();
+
+    expect(String((await call($, { action: "list" })).result)).toMatch(
+      /^- \[a\] \(質問\) A\n- \[\w+\] \(質問\) B$/,
+    );
+    expect((await call($, { action: "resolve", id: b })).deny).toBeUndefined();
+    await go("s2");
+    await go("s1");
+    expect(savedTitles(saved)).toEqual(["A"]);
+  });
+}
+
+test("保存できたあとに added を書けなくても、追加は成功し、あとで消した項目は復活しない", async ($, on) => {
+  const stop = stopOnce(on);
+  const { faults, saved, go } = await setUp($, on);
+  await start($);
+  faults.set = true;
+  const b = await add($, { title: "B" });
+  delete faults.set;
+
+  stop.key = "added";
+  await add($, { title: "C" });
+  expect(stop.key).toBeUndefined();
+  expect(savedTitles(saved)).toEqual(["A", "B", "C"]);
+
+  stop.key = "added";
+  await call($, { action: "resolve", id: b });
+  expect(stop.key).toBeUndefined();
+  await go("s2");
+  await go("s1");
+  expect(savedTitles(saved)).toEqual(["A", "C"]);
+});
+
+test("保存にも added への記録にも失敗した追加は、失敗にせず一覧に残し、次の保存で書く", async ($, on) => {
+  const stop = stopOnce(on);
+  const { faults, saved } = await setUp($, on);
+  await start($);
+  faults.set = true;
+  stop.key = "added";
+  await add($, { title: "B" });
+  expect(stop.key).toBeUndefined();
+
+  delete faults.set;
+  await call($, { action: "add", title: "C" });
+  expect(savedTitles(saved)).toEqual(["A", "B", "C"]);
+});
+
+test("最後の 1 件を消したあとに absent を書けなくても、resolve は成功する", async ($, on) => {
+  let isStopped = false;
+  // 読むだけの update も同じ値で state.set を呼ぶので、true を書くときだけ失敗させる。
+  on("state.set", (_, e, next) => {
+    const { key, value } = e as { key: string; value: unknown };
+    if (key !== "absent" || value !== true) return next(e);
+    isStopped = true;
+    return { deny: "stopped" };
+  });
+  const { saved } = await setUp($, on);
+  await start($);
+  const resolved = await call($, { action: "resolve", id: "a" });
+
+  expect(isStopped).toBe(true);
+  expect(String(resolved.result)).toMatch(/^id a を消しました。/);
+  expect(saved.has("items:s1")).toBe(false);
+});
+
+test("保存できていない項目を消したら、戻ったときの読み込みの途中でも一覧に入れない", async ($, on) => {
+  const written: string[] = [];
+  on("state.set", (_, e, next) => {
+    const { key, value } = e as { key: string; value: unknown };
+    if (key === "items") written.push(JSON.stringify(value));
+    return next(e);
+  });
+  const { faults, go } = await setUp($, on);
+  await start($);
+  faults.set = true;
+  const b = await add($, { title: "B" });
+  await call($, { action: "resolve", id: b });
+  await go("s2");
+  written.length = 0;
+  await go("s1");
+
+  expect(written.join("\n")).toContain('"title":"A"');
+  expect(written.join("\n")).not.toContain('"title":"B"');
+});
